@@ -17,6 +17,9 @@ else
   cp $B/release/Kip $APP/Contents/MacOS/Kip
 fi
 
+# Debug details include folder names from the Mac that built it.
+strip -S $APP/Contents/MacOS/Kip
+
 # The app draws its own icon.
 ICONS=.build/Kip.iconset
 rm -rf $ICONS; mkdir -p $ICONS
