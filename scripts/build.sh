@@ -5,7 +5,8 @@ cd "${0:A:h}/.."
 # VERSION=1.2.3 sets the version. UNIVERSAL=1 builds for Apple silicon and Intel.
 VERSION=${VERSION:-0.0.0}
 B=.build/app
-APP=dist/Kip.app
+OUT=dist/Kip.app
+APP=.build/Kip.app  # Moved to dist at the end, so a failed build keeps the app you have.
 rm -rf $APP
 mkdir -p $APP/Contents/MacOS $APP/Contents/Resources
 if [[ -n $UNIVERSAL ]]; then
@@ -46,5 +47,8 @@ ID=$(security find-identity -p codesigning | awk '/"Kip Local Signing"/{print $2
 # The hardened runtime stops other programs loading code into Kip to read its token.
 codesign --force --options runtime --sign "${ID:--}" $APP
 codesign --verify --strict $APP
-echo "Built $PWD/$APP"
+mkdir -p dist
+rm -rf $OUT
+mv $APP $OUT
+echo "Built $PWD/$OUT"
 echo "If Plane is connected, macOS will ask once to let this build read the token. Choose Always Allow."
