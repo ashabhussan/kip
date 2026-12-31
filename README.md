@@ -1,0 +1,29 @@
+# Perch
+
+A Mac menu bar app that watches your work: pull requests waiting on you, and the dev servers running on your Mac.
+
+## Run it
+
+    ./scripts/build.sh
+    open dist/Perch.app
+
+Look for the bird in the menu bar. It needs macOS 14 or later, Apple's command line tools, and the GitHub CLI signed in (`gh auth login`). Docker is optional.
+
+## What it shows
+
+- **Pull requests:** reviews requested from you, plus your own that have failing checks, requested changes, or approval to merge. Your own drop off after 30 quiet days. Drafts are hidden.
+- **Dev servers:** Node, Bun, Python, Ruby, Go and similar processes running from a folder in your home folder, databases, and running Docker containers. Containers stuck in a restart loop are shown in red.
+
+Approve and Stop all ask for a second click. Approve covers only the commit Perch loaded.
+
+## Starting servers
+
+Press Save on a running server, or Add server. Perch then lists it when it is off and can start it. Commands run in your login shell. Right-click a saved server to edit it or open its log.
+
+## Development
+
+    ./scripts/test.sh                                          # run the tests
+    dist/Perch.app/Contents/MacOS/Perch --status               # print live data
+    dist/Perch.app/Contents/MacOS/Perch --snapshot out.png     # draw the panel with sample data (add --dark)
+
+`Sources/PerchCore` reads and changes things. `Sources/Perch` is the interface.
