@@ -10,6 +10,8 @@ enum Main {
             func value(_ flag: String) -> String? { args.firstIndex(of: flag).flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil } }
             Snapshot.write(to: args[i + 1], dark: args.contains("--dark"), query: value("--query") ?? "",
                            confirming: value("--confirming"), after: value("--after").flatMap(Double.init) ?? 0.3)
+        } else if let i = args.firstIndex(of: "--icon"), args.count > i + 1 {
+            do { try Logo.writeIcon(to: args[i + 1]) } catch { print(error.localizedDescription); exit(1) }
         } else if args.contains("--status") {
             Task { await status(); exit(0) }
             dispatchMain()
@@ -25,13 +27,18 @@ enum Main {
     }
 }
 
+enum Kip {
+    static let version = Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "development"
+    static let releases = URL(string: "https://github.com/ashabhussan/kip/releases")!
+}
+
 struct KipApp: App {
     @StateObject private var store = CommandLine.arguments.contains("--demo") ? Store.sample() : Store(older: Store.Older())
     var body: some Scene {
         MenuBarExtra {
             Panel(store: store)
         } label: {
-            Image(systemName: "bird.fill")
+            Image(nsImage: Logo.menuBar)
             if !store.shownPRs.isEmpty { Text("\(store.shownPRs.count)") }
         }
         .menuBarExtraStyle(.window)
