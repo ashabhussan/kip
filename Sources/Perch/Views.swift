@@ -206,7 +206,13 @@ struct Panel: View {
             Text(store.message ?? "\(store.servers.filter { $0.isOn && !$0.crashing }.count) running").lineLimit(2)
             Spacer()
             Button("Add server") { editing = SavedServer(name: "", folder: "~/", command: "", port: 3000) }
-            Button("Quit") { NSApp.terminate(nil) }
+            Menu("Settings") {
+                Toggle("Open at login", isOn: Binding(get: { store.opensAtLogin }, set: { store.setOpensAtLogin($0) }))
+                Button("Plane") { connecting = true }
+                Divider()
+                Button("Quit Perch") { NSApp.terminate(nil) }
+            }
+            .menuStyle(.button).menuIndicator(.hidden).fixedSize()
         }
         .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).padding(.horizontal, 16).frame(minHeight: 42).background(Color.fill)
     }

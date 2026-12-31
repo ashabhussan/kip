@@ -1,5 +1,6 @@
 import AppKit
 import PerchCore
+import ServiceManagement
 
 @MainActor
 final class Store: ObservableObject {
@@ -150,6 +151,19 @@ final class Store: ObservableObject {
         guard busy.insert(id).inserted else { return }
         defer { busy.remove(id) }
         do { try await body(); message = done } catch { message = error.localizedDescription }
+    }
+
+    var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
+
+    func setOpensAtLogin(_ on: Bool) {
+        objectWillChange.send()
+        do {
+            if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
+            if on && SMAppService.mainApp.status == .requiresApproval {
+                message = "Allow Perch in System Settings to finish"
+                SMAppService.openSystemSettingsLoginItems()
+            } else { message = on ? "Perch will open at login" : "Perch will not open at login" }
+        } catch { message = "Could not change login setting: \(error.localizedDescription)" }
     }
 
     func save(_ s: SavedServer) {

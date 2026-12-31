@@ -17,9 +17,11 @@ Look for the bird in the menu bar. It needs macOS 14 or later, Apple's command l
 
 Approve and Stop all ask for a second click. Approve covers only the commit Perch loaded.
 
+To start Perch with your Mac, turn on Settings, then Open at login. It opens this copy of the app, so turn it off before you move or delete the folder.
+
 ## Connecting Plane
 
-Press Connect in the panel, then enter your workspace and a personal access token (in Plane: Profile settings, Personal Access Tokens). Perch checks the token before saving it in your Mac's keychain. After a rebuild, macOS may ask you to allow access to it again. To change or remove it, right-click the "Your Plane tickets" heading. Only Plane Cloud is supported.
+Press Connect in the panel, then enter your workspace and a personal access token (in Plane: Profile settings, Personal Access Tokens). Perch checks the token before saving it in your Mac's keychain. After a rebuild, macOS may ask you to allow access to it again. To change or remove it, use Settings, then Plane. Only Plane Cloud is supported.
 
 ## Starting servers
 
