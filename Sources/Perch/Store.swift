@@ -138,8 +138,8 @@ final class Store: ObservableObject {
         guard live else { return }
         async let containers = Servers.containers()
         do {
-            let processes = try await Servers.processes()
-            servers = Servers.merge(running: processes + (await containers), saved: saved)
+            let processes = try await Servers.processes(saved: saved)
+            servers = Servers.merge(running: processes + (await containers ?? []), saved: saved)
             serverError = nil
         } catch { serverError = error.localizedDescription }
         loadedServers = true

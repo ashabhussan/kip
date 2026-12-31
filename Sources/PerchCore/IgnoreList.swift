@@ -32,6 +32,7 @@ extension Server {
     public var ignoreID: String {
         if let saved { return "server:\(saved.id.uuidString)" }
         if case .container = kind { return "docker:\(name)" }
-        return "server:\(folder ?? name)"
+        // Two databases share a name, so their port tells them apart.
+        return "server:\(folder ?? "\(name):\(ports.first ?? 0)")"
     }
 }

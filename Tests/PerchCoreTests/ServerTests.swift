@@ -29,11 +29,13 @@ import Testing
     let text = """
     {"ID":"a1","Names":"pg","Ports":"0.0.0.0:5433->5432/tcp, [::]:5433->5432/tcp","State":"running"}
     {"ID":"b2","Names":"setup","Ports":"","State":"restarting"}
+    {"ID":"d4","Names":"minio","Ports":"0.0.0.0:9000-9001->9000-9001/tcp","State":"running","Labels":"a=b,com.docker.compose.project.working_dir=/h/shop,c=d"}
     {"ID":"c3","Names":"inner","Ports":"27017/tcp","State":"running"}
     """
     let c = Servers.parseContainers(text)
-    #expect(c.map(\.ports) == [[5433], [], []])
-    #expect(c.map(\.crashing) == [false, true, false])
+    #expect(c.map(\.ports) == [[5433], [], [9000, 9001], []])
+    #expect(c.map(\.crashing) == [false, true, false, false])
+    #expect(c[2].workingFolder == "/h/shop")
 }
 
 @Test func savedServersMatchByPort() {
@@ -59,4 +61,59 @@ import Testing
     try Data(#"{"scripts":{"dev":"next dev"}}"#.utf8).write(to: web.appending(path: "package.json"))
     #expect(Servers.guessCommand(folder: web.path) == "pnpm run dev")
     #expect(Servers.guessCommand(folder: root.path) == "")
+}
+
+private func running(_ pid: Int32, _ name: String, _ port: Int, in folder: String?, recognized: Bool = true) -> Server {
+    Server(id: "pid-\(pid)", name: name, ports: [port], kind: .process(pid: pid), workingFolder: folder, recognized: recognized)
+}
+
+@Test func aSharedPortNeedsTheRightFolder() {
+    let a = SavedServer(name: "A", folder: "/h/a", command: "x", port: 3000), b = SavedServer(name: "B", folder: "/h/b", command: "x", port: 3000)
+    let all = Servers.merge(running: [running(1, "b", 3000, in: "/h/b/apps/web")], saved: [a, b])
+    #expect(all.map(\.name) == ["A", "B"])
+    #expect(all.map(\.kind) == [.stopped, .process(pid: 1)])
+    #expect(all[0].blockedBy == "b")
+}
+
+@Test func anotherProjectKeepsItsOwnRow() {
+    let web = SavedServer(name: "Web", folder: "/h/web", command: "pnpm dev", port: 3000)
+    let box = Server(id: "docker-1", name: "client-db", ports: [3000], kind: .container(id: "1"))
+    #expect(Servers.merge(running: [box], saved: [web]).map(\.name) == ["Web", "client-db"])
+    #expect(Servers.merge(running: [running(1, "web-old", 3000, in: "/h/web-old")], saved: [web]).map(\.isOn) == [false, true])
+    // An unknown program is named as the reason, but never offered for stopping.
+    let system = Servers.merge(running: [running(2, "ControlCenter", 3000, in: "/", recognized: false)], saved: [web])
+    #expect(system.count == 1 && system[0].blockedBy == "ControlCenter")
+}
+
+@Test func theHomeFolderDoesNotClaimEveryProject() {
+    let loose = SavedServer(name: "Loose", folder: "~/", command: "x", port: 3000)
+    let home = NSHomeDirectory()
+    #expect(Servers.merge(running: [running(1, "web", 3000, in: home + "/web")], saved: [loose])[0].isOn == false)
+    #expect(Servers.merge(running: [running(1, "web", 3000, in: home)], saved: [loose])[0].isOn)
+}
+
+@Test func composeContainersMatchTheirFolder() {
+    let shop = SavedServer(name: "Shop", folder: "/h/shop", command: "make up", port: 9000)
+    let box = Server(id: "docker-1", name: "minio", ports: [9000], kind: .container(id: "1"), workingFolder: "/h/shop")
+    #expect(Servers.merge(running: [box], saved: [shop]).map(\.kind) == [.container(id: "1")])
+}
+
+@Test func workersFoldIntoTheirParent() {
+    let info = Servers.parseProcesses("""
+      10     1  2048 python uvicorn app --reload
+      11    10  4096 python worker
+      12    11  4096 python deep worker
+      20     1  1024 node other
+    """)
+    #expect(info[11] == .init(parent: 10, memoryMB: 4, args: "python worker"))
+    let all = [10, 11, 12].map { Listener(pid: $0, command: "python", ports: [8000]) } + [Listener(pid: 20, command: "node", ports: [3000])]
+    #expect(Servers.withoutWorkers(all, info).map(\.pid) == [10, 20])
+    // A child with a port of its own is a separate server.
+    let own = [Listener(pid: 10, command: "python", ports: [8000]), Listener(pid: 11, command: "python", ports: [9000])]
+    #expect(Servers.withoutWorkers(own, info).count == 2)
+}
+
+@Test func onlyRealWatchersAreStoppedWithTheirServer() {
+    #expect(Servers.isWatcher("node --watch server.js") && Servers.isWatcher("node /x/bin/nodemon app.js"))
+    #expect(!Servers.isWatcher("node /usr/bin/codex") && !Servers.isWatcher("-zsh") && !Servers.isWatcher("node turbo dev"))
 }
