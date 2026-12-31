@@ -1,6 +1,7 @@
 #!/bin/zsh
 # Creates a signing certificate that exists only on this Mac, in your login keychain.
-# With it, macOS sees every build of Perch as the same app, so it stops asking about the saved Plane token.
+# Optional. It gives every build the same signing identity. It does not stop macOS asking about the saved
+# Plane token after a rebuild: the keychain also checks the exact build.
 # To undo: delete "Perch Local Signing" in Keychain Access.
 set -e
 NAME="Perch Local Signing"

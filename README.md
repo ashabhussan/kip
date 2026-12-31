@@ -4,7 +4,6 @@ A Mac menu bar app that watches your work: pull requests waiting on you, your Pl
 
 ## Run it
 
-    ./scripts/setup-signing.sh    # once per Mac
     ./scripts/build.sh
     open dist/Perch.app
 
@@ -22,7 +21,7 @@ To start Perch with your Mac, turn on Settings, then Open at login. It opens thi
 
 ## Connecting Plane
 
-Press Connect in the panel, then enter your workspace and a personal access token (in Plane: Profile settings, Personal Access Tokens). Perch checks the token before saving it in your Mac's keychain. The certificate from `setup-signing.sh` lets later builds read it without asking you again. To change or remove it, use Settings, then Plane. Only Plane Cloud is supported.
+Press Connect in the panel, then enter your workspace and a personal access token (in Plane: Profile settings, Personal Access Tokens). Perch checks the token before saving it in your Mac's keychain. After every rebuild, macOS asks for your Mac password before the new build may read the token: choose Always Allow. This is on purpose. macOS ties the token to one exact build unless the app is signed through a paid Apple developer account, and the ways around that would let other programs read the token too. To change or remove it, use Settings, then Plane. Only Plane Cloud is supported.
 
 ## Starting servers
 
