@@ -29,6 +29,7 @@ public struct Server: Identifiable, Equatable {
     }
 
     public var isOn: Bool { kind != .stopped }
+    public var isContainer: Bool { if case .container = kind { true } else { false } }
 
     public var detail: String {
         if crashing { return "Docker, keeps crashing and restarting" }
