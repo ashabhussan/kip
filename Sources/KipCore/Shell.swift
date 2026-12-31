@@ -43,7 +43,7 @@ public enum Shell {
     private final class Run: @unchecked Sendable {
         let tool: String, timeout: TimeInterval
         let process = Process(), pipes = [Pipe(), Pipe()]
-        let queue = DispatchQueue(label: "perch.shell")
+        let queue = DispatchQueue(label: "kip.shell")
         var done: CheckedContinuation<Output, Error>?
         var data = [Data(), Data()], open = 2, exited = false, late = false
         var timer: DispatchSourceTimer?

@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PerchCore
+@testable import KipCore
 
 @Test func shellReportsMissingToolsAndFailures() async throws {
     await #expect(throws: ShellError.self) { try await Shell.run("no-such-tool", []) }

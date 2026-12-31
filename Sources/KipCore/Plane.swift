@@ -142,7 +142,7 @@ public struct Plane {
         let (data, status) = try await send(r)
         guard (200..<300).contains(status) else { throw Self.problem(status, data) }
         do { return try JSONDecoder().decode(T.self, from: data) }
-        catch { throw ShellError("Plane sent an answer Perch does not understand") }
+        catch { throw ShellError("Plane sent an answer Kip does not understand") }
     }
 
     private static func problem(_ status: Int, _ data: Data) -> ShellError {
@@ -151,7 +151,7 @@ public struct Plane {
         switch status {
         case 401: return ShellError("Plane did not accept the API key")
         case 404: return ShellError("Plane could not find that workspace or ticket")
-        case 429: return ShellError("Plane asked Perch to slow down. It will try again shortly.")
+        case 429: return ShellError("Plane asked Kip to slow down. It will try again shortly.")
         default: return ShellError(detail ?? "Plane answered with error \(status)")
         }
     }

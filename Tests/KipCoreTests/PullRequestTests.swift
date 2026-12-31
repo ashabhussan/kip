@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PerchCore
+@testable import KipCore
 
 @Test func pullRequestsKeepOnlyWhatNeedsYou() throws {
     func node(_ id: String, _ decision: String, _ checks: String?) -> String {

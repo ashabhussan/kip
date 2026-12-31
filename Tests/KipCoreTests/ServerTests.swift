@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PerchCore
+@testable import KipCore
 
 @Test func listenersMergePortsAndIgnoreDuplicates() {
     let text = "p10\ncnode\nf9\nn*:3000\nf10\nn[::1]:3000\nf11\nn127.0.0.1:9229\np11\ncpostgres\nf3\nn127.0.0.1:5432\n"
@@ -48,8 +48,8 @@ import Testing
 }
 
 @Test func namesKeepRepoInMonorepo() {
-    #expect(Servers.name(folder: "/Users/a/studio/apps/web") == "studio web")
-    #expect(Servers.name(folder: "/Users/a/studio") == "studio")
+    #expect(Servers.name(folder: "/Users/a/shop/apps/web") == "shop web")
+    #expect(Servers.name(folder: "/Users/a/shop") == "shop")
 }
 
 @Test func guessesCommandFromLockfileAbove() throws {
@@ -121,9 +121,9 @@ private func running(_ pid: Int32, _ name: String, _ port: Int, in folder: Strin
 @Test func aPortForwarderIsNeverTheServer() {
     #expect(["limactl", "ssh", "com.docker.backend", "com.docke", "colima", "OrbStack Helper"].allSatisfy(Servers.isForwarder))
     #expect(!["node", "python3.12", "server", "postgres"].contains(where: Servers.isForwarder))
-    let saved = SavedServer(name: "Studio", folder: "/h/studio", command: "docker compose up", port: 5433)
-    let lima = Server(id: "pid-9", name: "limactl", ports: [5433], kind: .process(pid: 9), workingFolder: "/h/studio", recognized: false, forwards: true)
-    let box = Server(id: "docker-1", name: "studio-db", ports: [5433], kind: .container(id: "1"), workingFolder: "/h/studio")
+    let saved = SavedServer(name: "Shop", folder: "/h/shop", command: "docker compose up", port: 5433)
+    let lima = Server(id: "pid-9", name: "limactl", ports: [5433], kind: .process(pid: 9), workingFolder: "/h/shop", recognized: false, forwards: true)
+    let box = Server(id: "docker-1", name: "shop-db", ports: [5433], kind: .container(id: "1"), workingFolder: "/h/shop")
     #expect(Servers.merge(running: [lima, box], saved: [saved]).map(\.kind) == [.container(id: "1")])
     // Without the container the port is only taken, and there is nothing to stop.
     let alone = Servers.merge(running: [lima], saved: [saved])
@@ -140,7 +140,7 @@ private func running(_ pid: Int32, _ name: String, _ port: Int, in folder: Strin
     #expect(Servers.fits(box(nil), known))
 }
 
-@Test func serversSavedByAnOlderPerchStillLoad() throws {
+@Test func serversSavedByAnOlderVersionStillLoad() throws {
     let old = #"[{"id":"81A0F517-C669-4F9B-91BE-7A0A9001C244","name":"Web","folder":"/x","command":"pnpm dev","port":3000}]"#
     #expect(try JSONDecoder().decode([SavedServer].self, from: Data(old.utf8)).first?.container == nil)
 }

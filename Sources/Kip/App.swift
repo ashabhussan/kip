@@ -1,5 +1,5 @@
 import AppKit
-import PerchCore
+import KipCore
 import SwiftUI
 
 @main
@@ -13,7 +13,7 @@ enum Main {
         } else if args.contains("--status") {
             Task { await status(); exit(0) }
             dispatchMain()
-        } else { PerchApp.main() }
+        } else { KipApp.main() }
     }
 
     /// Prints what the panel would show.
@@ -25,7 +25,7 @@ enum Main {
     }
 }
 
-struct PerchApp: App {
+struct KipApp: App {
     @StateObject private var store = CommandLine.arguments.contains("--demo") ? Store.sample() : Store()
     var body: some Scene {
         MenuBarExtra {

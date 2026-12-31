@@ -1,7 +1,7 @@
 import Foundation
 import Testing
-@testable import Perch
-@testable import PerchCore
+@testable import Kip
+@testable import KipCore
 
 /// Answers Plane requests, and can hold one back to imitate a slow network.
 private actor FakePlane {
@@ -22,7 +22,7 @@ private actor FakePlane {
 }
 
 @MainActor private struct Kit {
-    let name = "perch.test.\(UUID().uuidString)"
+    let name = "kip.test.\(UUID().uuidString)"
     let defaults: UserDefaults, keychain: Keychain
     init() { defaults = UserDefaults(suiteName: name)!; keychain = Keychain(service: "local.\(name)") }
     func store(live: Bool = true) -> Store { Store(live: live, polls: false, defaults: defaults, keychain: keychain) }
@@ -178,7 +178,7 @@ private func command(_ line: String) throws -> Process {
     await store.refreshPRs()
     #expect(store.prs.count == 1)
 
-    // Asked again before Perch looked: it comes back after ten minutes.
+    // Asked again before Kip looked: it comes back after ten minutes.
     await store.approve(try #require(store.prs.first))
     #expect(store.prs.isEmpty)
     time += 601

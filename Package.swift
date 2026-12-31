@@ -2,13 +2,13 @@
 import PackageDescription
 
 let package = Package(
-    name: "Perch",
+    name: "Kip",
     platforms: [.macOS(.v14)],
     targets: [
-        .target(name: "PerchCore"),
-        .executableTarget(name: "Perch", dependencies: ["PerchCore"]),
-        .testTarget(name: "PerchCoreTests", dependencies: ["PerchCore"]),
-        .testTarget(name: "PerchTests", dependencies: ["Perch"]),
+        .target(name: "KipCore"),
+        .executableTarget(name: "Kip", dependencies: ["KipCore"]),
+        .testTarget(name: "KipCoreTests", dependencies: ["KipCore"]),
+        .testTarget(name: "KipTests", dependencies: ["Kip"]),
     ],
     swiftLanguageModes: [.v5]
 )

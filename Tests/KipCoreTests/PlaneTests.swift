@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PerchCore
+@testable import KipCore
 
 private final class Fake {
     var requests: [URLRequest] = []
@@ -52,7 +52,7 @@ private func row(_ key: String, _ group: String, _ priority: String, due: String
     #expect(await message(401) == "Plane did not accept the API key")
     #expect(await message(403, "{\"code\":\"workflow_transition_denied\",\"detail\":\"Needs QA first\"}") == "Needs QA first")
     #expect(await message(500) == "Plane answered with error 500")
-    #expect(await message(200, "<html>") == "Plane sent an answer Perch does not understand")
+    #expect(await message(200, "<html>") == "Plane sent an answer Kip does not understand")
 }
 
 @Test func workspaceComesFromNameOrLink() async throws {

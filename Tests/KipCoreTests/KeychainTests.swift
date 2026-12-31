@@ -1,9 +1,9 @@
 import Foundation
 import Testing
-@testable import PerchCore
+@testable import KipCore
 
 @Test func keychainKeepsReplacesAndDeletes() throws {
-    let k = Keychain(service: "local.perch.test.\(UUID().uuidString)")
+    let k = Keychain(service: "local.kip.test.\(UUID().uuidString)")
     defer { try? k.delete() }
     #expect(k.read() == nil)
     try k.write("one")

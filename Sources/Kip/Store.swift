@@ -1,5 +1,5 @@
 import AppKit
-import PerchCore
+import KipCore
 import ServiceManagement
 
 @MainActor
@@ -37,7 +37,7 @@ final class Store: ObservableObject {
     private let live: Bool
     private let defaults: UserDefaults
     private let openedKey = "openedCommits"
-    /// The commit each pull request had when you last opened it from Perch.
+    /// The commit each pull request had when you last opened it from Kip.
     @Published private var opened: [String: Opened] = [:]
     private struct Opened: Codable { var sha: String, seen: Date }
     /// GitHub's search can lag behind an approval, so hide what was approved for a few minutes.
@@ -69,7 +69,7 @@ final class Store: ObservableObject {
     private var lastTickets = Date.distantPast
 
     /// `polls` is off in tests, which bring their own settings and keychain item.
-    init(live: Bool = true, polls: Bool = true, defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "local.perch.plane")) {
+    init(live: Bool = true, polls: Bool = true, defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "io.github.ashabhussan.kip.plane")) {
         self.live = live
         self.defaults = defaults
         self.keychain = keychain
@@ -181,7 +181,7 @@ final class Store: ObservableObject {
         defaults.removeObject(forKey: workspaceKey)
         plane = nil; planeUser = nil; tickets = []; states = [:]; statesRead = [:]; ticketError = nil; loadedTickets = false; planeKey = .idle
         do { try await onKeychain { try $0.delete() }; say("Plane disconnected") }
-        catch { say("The key is still in your keychain. Delete \u{201C}local.perch.plane\u{201D} in Keychain Access.") }
+        catch { say("The key is still in your keychain. Delete \u{201C}io.github.ashabhussan.kip.plane\u{201D} in Keychain Access.") }
     }
 
     /// Runs keychain work off the main thread, since macOS may show a prompt, and one at a time.
@@ -379,9 +379,9 @@ final class Store: ObservableObject {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             if on && SMAppService.mainApp.status == .requiresApproval {
-                say("Allow Perch in System Settings to finish")
+                say("Allow Kip in System Settings to finish")
                 SMAppService.openSystemSettingsLoginItems()
-            } else { say(on ? "Perch will open at login" : "Perch will not open at login") }
+            } else { say(on ? "Kip will open at login" : "Kip will not open at login") }
         } catch { say("Could not change login setting: \(error.localizedDescription)") }
     }
 

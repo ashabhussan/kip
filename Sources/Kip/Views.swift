@@ -1,5 +1,5 @@
 import AppKit
-import PerchCore
+import KipCore
 import SwiftUI
 
 extension View {
@@ -193,8 +193,8 @@ struct Panel: View {
                 Button(showAll ? "Show fewer" : "Show all \(found.count)") { showAll.toggle() }
             }
         }
-        if store.planeKey == .waiting { note("Waiting for macOS to let Perch read your Plane token.") }
-        else if store.planeKey == .unreadable { note("Perch could not read your saved Plane token.", bad: true) }
+        if store.planeKey == .waiting { note("Waiting for macOS to let Kip read your Plane token.") }
+        else if store.planeKey == .unreadable { note("Kip could not read your saved Plane token.", bad: true) }
         else if store.plane == nil { note("Connect Plane to see the tickets assigned to you.") }
         else {
             if let e = store.ticketError {
@@ -237,7 +237,7 @@ struct Panel: View {
                 busy: store.busy.contains(s.id), open: site(s).map { url in { NSWorkspace.shared.open(url) } },
                 ignore: { store.ignore(s.ignoreID, title: s.name) }) {
                 if s.isOn, s.saved == nil, s.folder != nil {
-                    Button("Save") { editing = draft(s) }.help("Save this server so Perch can start it later").keyboardPress { editing = draft(s) }
+                    Button("Save") { editing = draft(s) }.help("Save this server so Kip can start it later").keyboardPress { editing = draft(s) }
                 }
                 if let saved = s.saved {
                     let log = { _ = NSWorkspace.shared.open(Servers.logFile(saved)) }
@@ -279,7 +279,7 @@ struct Panel: View {
                 Button("Links") { linking = true }
                 Toggle("Open at login", isOn: Binding(get: { store.opensAtLogin }, set: { store.setOpensAtLogin($0) }))
                 Divider()
-                Button("Quit Perch") { NSApp.terminate(nil) }
+                Button("Quit Kip") { NSApp.terminate(nil) }
             }
             .labelStyle(.iconOnly).menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Settings")
         }
@@ -299,7 +299,7 @@ struct PlaneForm: View {
         VStack(alignment: .leading, spacing: 12) {
             Text(store.plane == nil ? "Connect Plane" : "Plane settings").font(.system(size: 15, weight: .semibold))
             if let plane = store.plane { Text("Connected to \(plane.workspace).").font(.system(size: 13)) }
-            Text("In Plane, open Profile settings, then Personal Access Tokens, and add a token. It can do anything you can do in Plane. Perch keeps it in your Mac's keychain.")
+            Text("In Plane, open Profile settings, then Personal Access Tokens, and add a token. It can do anything you can do in Plane. Kip keeps it in your Mac's keychain.")
                 .font(.system(size: 13)).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             label("Workspace name or link")
             TextField("app.plane.so/your-workspace", text: $workspace).textFieldStyle(.roundedBorder)

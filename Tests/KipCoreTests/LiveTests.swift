@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PerchCore
+@testable import KipCore
 
 private struct Live {
     let saved: SavedServer
@@ -8,7 +8,7 @@ private struct Live {
 
     /// Runs outside the home folder on purpose: a saved server must be found wherever it is.
     init(_ script: (Int) -> String) throws {
-        folder = URL(fileURLWithPath: "/private/tmp/perch-test-\(UUID().uuidString)")
+        folder = URL(fileURLWithPath: "/private/tmp/kip-test-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let port = Int.random(in: 42_000...48_000)
         saved = SavedServer(name: "Live test", folder: folder.path, command: script(port), port: port)

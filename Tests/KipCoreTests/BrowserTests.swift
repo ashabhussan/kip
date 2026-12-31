@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PerchCore
+@testable import KipCore
 
 @Test func profilesUseTheirNamesInOrder() {
     let json = #"{"profile":{"last_used":"Profile 1","info_cache":{"Profile 9":{"name":"Work"},"Default":{"name":"home"},"Profile 2":{}}},"other":1}"#

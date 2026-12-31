@@ -1,6 +1,6 @@
 import Foundation
 import Testing
-@testable import PerchCore
+@testable import KipCore
 
 @Test func ignoringIsRememberedAndReversible() throws {
     var list = IgnoreList()
