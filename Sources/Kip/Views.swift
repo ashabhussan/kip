@@ -279,6 +279,7 @@ struct Panel: View {
                 Button("Links") { linking = true }
                 Toggle("Open at login", isOn: Binding(get: { store.opensAtLogin }, set: { store.setOpensAtLogin($0) }))
                 Divider()
+                Button("Version \(Kip.version)") { NSWorkspace.shared.open(Kip.releases) }.help("See what is new")
                 Button("Quit Kip") { NSApp.terminate(nil) }
             }
             .labelStyle(.iconOnly).menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().help("Settings")
