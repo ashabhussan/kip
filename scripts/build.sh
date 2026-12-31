@@ -21,5 +21,9 @@ cat > $APP/Contents/Info.plist <<'P'
 <key>LSUIElement</key><true/>
 </dict></plist>
 P
-codesign --force --sign - $APP
+# The certificate from setup-signing.sh, or an unnamed signature when there is none.
+ID=$(security find-identity -p codesigning | awk '/"Perch Local Signing"/{print $2; exit}')
+[[ -n "$ID" ]] || echo "No signing certificate, so macOS will ask about the Plane token again. Run scripts/setup-signing.sh to stop that."
+codesign --force --sign "${ID:--}" $APP
+codesign --verify --strict $APP
 echo "Built $PWD/$APP"
