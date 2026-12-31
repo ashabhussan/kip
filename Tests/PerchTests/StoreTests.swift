@@ -212,3 +212,39 @@ private func command(_ line: String) throws -> Process {
     #expect(!store.changedSinceOpened(pr("two", .readyToMerge)))
     #expect(store.changedSinceOpened(pr("two")))
 }
+
+/// Holds a keychain write back, as a macOS password prompt does.
+private final class Prompt: @unchecked Sendable {
+    private let answer = DispatchSemaphore(value: 0)
+    private let lock = NSLock()
+    private var used = false, shown = false
+    var isShown: Bool { lock.withLock { shown } }
+    func write(_ k: Keychain, _ s: String) throws {
+        let first = lock.withLock { defer { used = true; shown = true }; return !used }
+        if first { _ = answer.wait(timeout: .now() + 10) }
+        try k.write(s)
+    }
+    func allow() { answer.signal() }
+}
+
+@MainActor @Test(arguments: [true, false]) func changingYourMindDuringThePromptWins(disconnect: Bool) async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let fake = FakePlane(), store = kit.store(), prompt = Prompt()
+    try await store.connect(Plane(workspace: "acme", key: "old") { await fake.answer($0) }, key: "old")
+    store.writeKey = { try prompt.write($0, $1) }
+    let connecting = Task { try await store.connect(Plane(workspace: "new", key: "new") { await fake.answer($0) }, key: "new") }
+    while !prompt.isShown { try await Task.sleep(for: .milliseconds(5)) }
+    if disconnect {
+        let off = Task { await store.disconnectPlane() }
+        while store.plane != nil { try await Task.sleep(for: .milliseconds(5)) }
+        prompt.allow()
+        await off.value
+    } else {
+        connecting.cancel()
+        prompt.allow()
+    }
+    await #expect(throws: CancellationError.self) { try await connecting.value }
+    #expect(store.plane?.workspace == (disconnect ? nil : "acme"))
+    #expect(kit.keychain.read() == (disconnect ? nil : "old"))
+    #expect(kit.defaults.string(forKey: "planeWorkspace") == (disconnect ? nil : "acme"))
+}

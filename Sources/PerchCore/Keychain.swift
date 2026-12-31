@@ -2,7 +2,7 @@ import Foundation
 import Security
 
 /// Keeps one secret per service in the login keychain.
-public struct Keychain {
+public struct Keychain: Sendable {
     let service: String
     public init(service: String) { self.service = service }
 

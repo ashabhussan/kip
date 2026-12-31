@@ -45,6 +45,11 @@ final class Store: ObservableObject {
     var now: () -> Date = { .now }
     /// Goes up with every Plane request. An answer to an older one is dropped.
     private var planeTurn = 0
+    /// Goes up when you disconnect, so a connection still being saved is dropped.
+    private var disconnects = 0
+    private var savingKey = false
+    private var keychainWork: Task<Void, Never>?
+    var writeKey: @Sendable (Keychain, String) throws -> Void = { try $0.write($1) }
     private var statesRead: [String: Date] = [:]
     private var messageTurn = 0
     private var lastContainers: [Server] = []
@@ -142,11 +147,26 @@ final class Store: ObservableObject {
     /// Checks the key with Plane first, so a wrong one is never saved.
     func connect(_ p: Plane, key: String) async throws {
         guard live else { throw ShellError("This is the demo, so nothing is saved") }
+        let turn = disconnects
+        func checkWanted() throws { if Task.isCancelled || turn != disconnects { throw CancellationError() } }
         let user = try await p.myID()
         let found = try await p.openTickets(assignee: user)
-        try Task.checkCancellation()
-        let keychain = keychain
-        try await Task.detached { try keychain.write(key.trimmingCharacters(in: .whitespacesAndNewlines)) }.value
+        try checkWanted()
+        guard !savingKey else { throw ShellError("macOS is still asking about the last key. Answer it, then try again.") }
+        savingKey = true
+        defer { savingKey = false }
+        let write = writeKey, secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let old = try await onKeychain { k in
+            let old = k.read()
+            try write(k, secret)
+            return old
+        }
+        // macOS may have asked for your password meanwhile, and you may have changed your mind.
+        do { try checkWanted() } catch {
+            let keep = turn == disconnects ? old : nil
+            try await onKeychain { k in if let keep { try write(k, keep) } else { try k.delete() } }
+            throw error
+        }
         planeTurn += 1
         defaults.set(p.workspace, forKey: workspaceKey)
         plane = p; planeUser = user; tickets = found; ticketError = nil; loadedTickets = true; lastTickets = .now
@@ -157,11 +177,19 @@ final class Store: ObservableObject {
     func disconnectPlane() async {
         guard live else { return say("This is the demo, so nothing changed") }
         planeTurn += 1
+        disconnects += 1
         defaults.removeObject(forKey: workspaceKey)
         plane = nil; planeUser = nil; tickets = []; states = [:]; statesRead = [:]; ticketError = nil; loadedTickets = false; planeKey = .idle
-        let keychain = keychain
-        do { try await Task.detached { try keychain.delete() }.value; say("Plane disconnected") }
+        do { try await onKeychain { try $0.delete() }; say("Plane disconnected") }
         catch { say("The key is still in your keychain. Delete \u{201C}local.perch.plane\u{201D} in Keychain Access.") }
+    }
+
+    /// Runs keychain work off the main thread, since macOS may show a prompt, and one at a time.
+    private func onKeychain<T: Sendable>(_ body: @escaping @Sendable (Keychain) throws -> T) async throws -> T {
+        let keychain = keychain, before = keychainWork
+        let job = Task.detached { await before?.value; return try body(keychain) }
+        keychainWork = Task { _ = await job.result }
+        return try await job.value
     }
 
     func refreshTickets() async {
