@@ -20,6 +20,7 @@ final class Store: ObservableObject {
     @Published private(set) var saved: [SavedServer] = []
     @Published private(set) var ignored = IgnoreList()
     @Published private(set) var undoID: String?
+    @Published private var linkChoices: [String: LinkChoice] = [:]
 
     var shownPRs: [PullRequest] { prs.filter { !ignored.contains($0.ignoreID) } }
     var shownTickets: [Ticket] { tickets.filter { !ignored.contains($0.ignoreID) } }
@@ -29,6 +30,7 @@ final class Store: ObservableObject {
     private var fetchingPRs = false
     private let key = "savedServers"
     private let ignoredKey = "ignored"
+    private let linksKey = "links"
     private let live: Bool
     private let workspaceKey = "planeWorkspace"
     private let keychain = Keychain(service: "local.perch.plane")
@@ -43,6 +45,9 @@ final class Store: ObservableObject {
         }
         if let data = UserDefaults.standard.data(forKey: key) {
             saved = (try? JSONDecoder().decode([SavedServer].self, from: data)) ?? []
+        }
+        if let data = UserDefaults.standard.data(forKey: linksKey) {
+            linkChoices = (try? JSONDecoder().decode([String: LinkChoice].self, from: data)) ?? [:]
         }
         // Keeps the menu bar count fresh while the panel is closed.
         Task { [weak self] in
@@ -166,6 +171,17 @@ final class Store: ObservableObject {
         defer { busy.remove(id) }
         undoID = nil
         do { if live { try await body() }; message = done } catch { message = error.localizedDescription }
+    }
+
+    func links(_ kind: LinkKind) -> LinkChoice { linkChoices[kind.rawValue] ?? LinkChoice() }
+
+    func setLinks(_ kind: LinkKind, _ choice: LinkChoice) {
+        linkChoices[kind.rawValue] = choice
+        if live { UserDefaults.standard.set(try? JSONEncoder().encode(linkChoices), forKey: linksKey) }
+    }
+
+    func open(_ url: URL, _ kind: LinkKind) {
+        if let note = Links.open(url, links(kind)) { undoID = nil; message = note }
     }
 
     func ignore(_ id: String, title: String) {

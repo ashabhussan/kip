@@ -69,6 +69,7 @@ struct Panel: View {
     @State var confirming: String?
     @State private var editing: SavedServer?
     @State var connecting = false
+    @State var linking = false
     @State private var showAll = false
     @State private var height: CGFloat = 300
     private let shortList = 6
@@ -79,6 +80,8 @@ struct Panel: View {
         VStack(spacing: 0) {
             if connecting {
                 PlaneForm(store: store) { connecting = false }
+            } else if linking {
+                LinksForm(store: store) { linking = false }
             } else if let editing {
                 ServerForm(server: editing, isSaved: store.saved.contains { $0.id == editing.id },
                            save: { store.save($0); self.editing = nil },
@@ -143,7 +146,7 @@ struct Panel: View {
                 : pr.checks == .running ? ("clock.fill", .yellow) : ("circle.dashed", .secondary)
             Row(icon: look.0, tint: look.1, title: pr.title, detail: pr.detail, bad: pr.isBad,
                 busy: store.busy.contains(pr.id), pinned: confirming == pr.id,
-                open: { NSWorkspace.shared.open(pr.url) },
+                open: { store.open(pr.url, .github) },
                 ignore: { store.ignore(pr.ignoreID, title: "\(pr.repo) #\(pr.number) \(pr.title)") }) {
                 if pr.reason == .reviewRequested && pr.checks != .failed {
                     Button(confirming == pr.id ? "Confirm approval" : "Approve") {
@@ -173,7 +176,7 @@ struct Panel: View {
                 Row(icon: t.state.group == "started" ? "circle.lefthalf.filled" : t.state.group == "unstarted" ? "circle" : "circle.dashed",
                     tint: t.state.group == "started" ? .orange : .secondary, title: t.title, detail: t.detail, bad: t.isOverdue(),
                     busy: store.busy.contains(t.id),
-                    open: { if let plane = store.plane { NSWorkspace.shared.open(plane.url(t)) } },
+                    open: { if let plane = store.plane { store.open(plane.url(t), .plane) } },
                     ignore: { store.ignore(t.ignoreID, title: "\(t.key) \(t.title)") }) {
                     if let states = store.states[t.projectID] {
                         Menu("Move") {
@@ -241,6 +244,7 @@ struct Panel: View {
                     }
                 }
                 Button("Plane") { connecting = true }
+                Button("Links") { linking = true }
                 Toggle("Open at login", isOn: Binding(get: { store.opensAtLogin }, set: { store.setOpensAtLogin($0) }))
                 Divider()
                 Button("Quit Perch") { NSApp.terminate(nil) }

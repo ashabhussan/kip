@@ -27,6 +27,10 @@ To start Perch with your Mac, turn on Settings, then Open at login. It opens thi
 
 Press Connect in the panel, then enter your workspace and a personal access token (in Plane: Profile settings, Personal Access Tokens). Perch checks the token before saving it in your Mac's keychain. After every rebuild, macOS asks for your Mac password before the new build may read the token: choose Always Allow. This is on purpose. macOS ties the token to one exact build unless the app is signed through a paid Apple developer account, and the ways around that would let other programs read the token too. To change or remove it, use Settings, then Plane. Only Plane Cloud is supported.
 
+## Choosing a browser
+
+Settings, then Links, sets which browser opens GitHub links and which opens Plane links. In Brave, Chrome, Edge and Vivaldi you can also pick the profile. If a chosen profile or browser is later removed, the link still opens and Perch tells you.
+
 ## Starting servers
 
 Press Save on a running server, or Add server. Perch then lists it when it is off and can start it. Commands run in your login shell. Point at a saved server to edit it or open its log.

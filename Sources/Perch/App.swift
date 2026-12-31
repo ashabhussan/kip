@@ -63,6 +63,10 @@ extension Store {
             store.loadedTickets = true
         }
         store.loadedPRs = true; store.loadedServers = true
+        if CommandLine.arguments.contains("--links") {
+            let brave = Browser.known[0]
+            store.setLinks(.plane, LinkChoice(browser: brave.id, profile: brave.profiles().last?.id))
+        }
         return store
     }
 }
@@ -74,7 +78,7 @@ enum Snapshot {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         let store = Store.sample()
-        let host = NSHostingView(rootView: Panel(store: store, scrolls: false, query: query, confirming: confirming, connecting: CommandLine.arguments.contains("--connect")))
+        let host = NSHostingView(rootView: Panel(store: store, scrolls: false, query: query, confirming: confirming, connecting: CommandLine.arguments.contains("--connect"), linking: CommandLine.arguments.contains("--links")))
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = host
