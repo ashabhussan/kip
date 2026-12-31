@@ -18,7 +18,7 @@ enum Main {
 
     /// Prints what the panel would show.
     static func status() async {
-        do { for p in try await GitHub.fetch() { print("PR      ", p.title, "|", p.detail) } }
+        do { for p in try await GitHub.fetch().prs { print("PR      ", p.title, "|", p.detail) } }
         catch { print("GitHub failed:", error.localizedDescription) }
         do { for s in try await Servers.processes() + Servers.containers() { print("Server  ", s.name, "|", s.detail) } }
         catch { print("Servers failed:", error.localizedDescription) }

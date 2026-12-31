@@ -12,7 +12,35 @@ import Testing
     let mine = [node("a", "null", "SUCCESS"), node("b", "null", "FAILURE"), node("c", "\"CHANGES_REQUESTED\"", nil),
                 node("d", "\"APPROVED\"", "SUCCESS"), node("e", "\"APPROVED\"", "PENDING")].joined(separator: ",")
     let json = "{\"data\":{\"review\":{\"nodes\":[\(node("z", "null", "PENDING"))]},\"mine\":{\"nodes\":[\(mine)]}}}"
-    let prs = try GitHub.parse(Data(json.utf8))
+    let found = try GitHub.parse(Data(json.utf8))
+    let prs = found.prs
+    #expect(found.warning == nil)
     #expect(prs.map(\.id) == ["z", "b", "c", "d"])
     #expect(prs.map(\.reason) == [.reviewRequested, .checksFailed, .changesRequested, .readyToMerge])
+}
+
+private let one = """
+{"id":"a","number":1,"title":"T","url":"https://github.com/o/r/pull/1","headRefOid":"abc","reviewDecision":"APPROVED","mergeable":"CONFLICTING","author":null,"repository":{"name":"r"},"commits":{"nodes":[]}}
+"""
+
+@Test func conflictsAreNotReadyToMerge() throws {
+    let json = "{\"data\":{\"review\":{\"nodes\":[]},\"mine\":{\"nodes\":[\(one)]}}}"
+    #expect(try GitHub.parse(Data(json.utf8)).prs.map(\.reason) == [.hasConflicts])
+}
+
+@Test func oneHiddenPullRequestDoesNotHideTheRest() throws {
+    let json = "{\"data\":{\"review\":{\"issueCount\":2,\"nodes\":[null,\(one)]},\"mine\":{\"nodes\":[]}},\"errors\":[{\"message\":\"SSO needed\"}]}"
+    let found = try GitHub.parse(Data(json.utf8))
+    #expect(found.prs.count == 1)
+    #expect(found.warning?.contains("SSO needed") == true)
+}
+
+@Test func longListsSayTheyAreCut() throws {
+    let json = "{\"data\":{\"review\":{\"issueCount\":120,\"nodes\":[\(one)]},\"mine\":{\"nodes\":[]}}}"
+    #expect(try GitHub.parse(Data(json.utf8)).warning != nil)
+}
+
+@Test func headCommitIsRead() throws {
+    #expect(try GitHub.parseHead(Data(#"{"data":{"node":{"headRefOid":"f00"}}}"#.utf8)) == "f00")
+    #expect(throws: (any Error).self) { try GitHub.parseHead(Data(#"{"data":{"node":null}}"#.utf8)) }
 }

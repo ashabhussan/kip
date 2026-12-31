@@ -76,7 +76,7 @@ final class Store: ObservableObject {
         guard live, !fetchingPRs else { return }
         fetchingPRs = true
         defer { fetchingPRs = false }
-        do { prs = try await GitHub.fetch(); prError = nil; lastPRs = .now }
+        do { let found = try await GitHub.fetch(); prs = found.prs; prError = found.warning; lastPRs = .now }
         catch { prError = error.localizedDescription }
         loadedPRs = true
     }
