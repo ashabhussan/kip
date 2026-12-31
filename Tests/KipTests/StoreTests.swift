@@ -31,7 +31,7 @@ private actor FakePlane {
         defaults = UserDefaults(suiteName: name)!
         keychain = Keychain(service: "local.kip.test.\(UUID().uuidString)")
     }
-    func store(live: Bool = true) -> Store { Store(live: live, polls: false, defaults: defaults, keychain: keychain) }
+    func store(live: Bool = true, polls: Bool = false) -> Store { Store(live: live, polls: polls, defaults: defaults, keychain: keychain) }
     func cleanUp() {
         defaults.removePersistentDomain(forName: name)
         try? keychain.delete()
@@ -302,4 +302,116 @@ private final class Prompt: @unchecked Sendable {
     if connect { try await store.connect(Plane(workspace: "acme", key: "new") { await fake.answer($0) }, key: "new") } else { await store.disconnectPlane() }
     #expect(old.keychain.read() == nil)
     #expect(kit.keychain.read() == (connect ? "new" : nil))
+}
+
+@MainActor @Test func openingAgainSoonDoesNotCheckAgain() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var time = Date.now, asked = 0, works = true
+    store.now = { time }
+    store.fetchPRs = { asked += 1; if !works { throw ShellError("offline") }; return GitHub.Found(prs: [pr("one")]) }
+    await store.checkIfOld()
+    time += 10
+    await store.checkIfOld()
+    #expect(asked == 1)
+    time += 60
+    works = false
+    await store.checkIfOld()
+    time += 10
+    await store.checkIfOld()  // A failed check counts too.
+    #expect(asked == 2 && store.prError != nil && store.prs.count == 1)
+}
+
+@MainActor @Test func syncAlwaysChecksButOnlyOnceAtATime() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var asked = 0
+    store.findProcesses = { _ in [] }
+    store.findContainers = { [] }
+    store.fetchPRs = { asked += 1; try await Task.sleep(for: .milliseconds(50)); return GitHub.Found(prs: []) }
+    await store.checkIfOld()
+    #expect(asked == 1)
+    let first = Task { await store.sync() }, second = Task { await store.sync() }
+    await first.value
+    await second.value
+    #expect(asked == 2 && !store.syncing && store.updated != nil && store.loadedServers)
+}
+
+@MainActor @Test func withoutTheNumberNothingRunsInTheBackground() {
+    let kit = Kit(); defer { kit.cleanUp() }
+    kit.defaults.set(false, forKey: "showsNumber")  // Set first, so this test never asks the real GitHub.
+    let store = kit.store(polls: true)
+    #expect(!store.showsNumber && store.timer == nil)
+    store.setMinutes(30)
+    #expect(store.timer == nil && kit.store().minutes == 30)
+
+    kit.defaults.set(0, forKey: "minutes")
+    #expect(kit.store().minutes == 3)  // Never a time that is not in the menu.
+}
+
+@MainActor @Test func theNumberSwitchStartsAndStopsTheTimer() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    kit.defaults.set(false, forKey: "showsNumber")
+    let store = kit.store(polls: true)
+    var asked = 0
+    store.fetchPRs = { asked += 1; return GitHub.Found(prs: []) }
+    store.setShowsNumber(true)
+    let timer = try #require(store.timer)
+    while asked == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    store.setMinutes(60)
+    #expect(timer.isCancelled && store.timer != nil)
+    store.setShowsNumber(false)
+    #expect(store.timer == nil && !kit.store().showsNumber)
+}
+
+@MainActor @Test func movingTheClockBackDoesNotStopChecks() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var time = Date.now, asked = 0
+    store.now = { time }
+    store.fetchPRs = { asked += 1; return GitHub.Found(prs: []) }
+    await store.checkIfOld()
+    time -= 3600
+    await store.refreshPRs()
+    #expect(asked == 2)
+    time -= 3600
+    await store.checkIfOld()
+    #expect(asked == 3)
+}
+
+@MainActor @Test func anOpenPanelKeepsChecking() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var time = Date.now, asked = 0
+    store.now = { time }
+    store.tick = .milliseconds(5)
+    store.findProcesses = { _ in [] }
+    store.findContainers = { [] }
+    store.fetchPRs = { asked += 1; return GitHub.Found(prs: []) }
+    let panel = Task { await store.watch() }
+    defer { panel.cancel() }
+    func wait(for count: Int) async throws {
+        for _ in 0..<400 where asked < count { try await Task.sleep(for: .milliseconds(5)) }
+    }
+    try await wait(for: 1)
+    time += 100
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(asked == 1)
+    time += 100
+    try await wait(for: 2)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(asked == 2)
+}
+
+@MainActor @Test func aFailedCheckIsTriedAgainSoon() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var works = false
+    store.fetchPRs = { if !works { throw ShellError("offline") }; return GitHub.Found(prs: []) }
+    store.setMinutes(60)
+    await store.refreshPRs()
+    #expect(store.nextCheck == .seconds(60))
+    works = true
+    await store.refreshPRs()
+    #expect(store.nextCheck == .seconds(3600))
 }

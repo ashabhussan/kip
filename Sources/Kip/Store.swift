@@ -18,6 +18,15 @@ final class Store: ObservableObject {
     /// Whether the saved Plane key is still being read, or could not be.
     @Published private(set) var planeKey = KeyState.idle
     @Published var loadedPRs = false
+    @Published private(set) var syncing = false
+    /// The number in the menu bar is the only reason to check while the panel is closed.
+    @Published private(set) var showsNumber = true
+    @Published private(set) var minutes = 3
+    static let minuteChoices = [1, 3, 5, 15, 30, 60]
+    private let polls: Bool
+    private(set) var timer: Task<Void, Never>?
+    /// When GitHub last answered.
+    @Published private(set) var updated: Date?
     @Published var loadedServers = false
     @Published var busy: Set<String> = []
     @Published private(set) var saved: [SavedServer] = []
@@ -29,8 +38,12 @@ final class Store: ObservableObject {
     var shownTickets: [Ticket] { tickets.filter { !ignored.contains($0.ignoreID) } }
     var shownServers: [Server] { servers.filter { !ignored.contains($0.ignoreID) } }
 
+    /// When Kip last asked, even if there was no answer.
     private var lastPRs = Date.distantPast
-    private var fetchingPRs = false
+    private var prCheck: Task<Void, Never>?
+    private var gitHubFailed = false
+    /// How often an open panel looks for servers.
+    var tick = Duration.seconds(5)
     private let key = "savedServers"
     private let ignoredKey = "ignored"
     private let linksKey = "links"
@@ -75,6 +88,7 @@ final class Store: ObservableObject {
     /// `polls` is off in tests, which bring their own settings and keychain item.
     init(live: Bool = true, polls: Bool = true, defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "io.github.ashabhussan.kip.plane"), older: Older? = nil) {
         self.live = live
+        self.polls = polls
         self.defaults = defaults
         self.keychain = keychain
         self.older = older
@@ -92,19 +106,43 @@ final class Store: ObservableObject {
         if let data = defaults.data(forKey: openedKey) {
             opened = (try? JSONDecoder().decode([String: Opened].self, from: data)) ?? [:]
         }
+        showsNumber = defaults.object(forKey: "showsNumber") as? Bool ?? true
+        if let saved = defaults.object(forKey: "minutes") as? Int, Self.minuteChoices.contains(saved) { minutes = saved }
+        restartTimer()
         guard polls else { return }
         // Separate, because macOS may be waiting for you to answer its keychain question.
         Task { [weak self] in await self?.loadPlane() }
-        // Keeps the menu bar count fresh while the panel is closed.
-        Task { [weak self] in
-            while let self {
-                async let prs: Void = self.refreshPRs()
-                async let tickets: Void = self.refreshTickets()
-                _ = await (prs, tickets)
-                try? await Task.sleep(for: .seconds(180))
+    }
+
+    func setShowsNumber(_ on: Bool) {
+        showsNumber = on
+        if live { defaults.set(on, forKey: "showsNumber") }
+        restartTimer()
+    }
+
+    func setMinutes(_ m: Int) {
+        minutes = m
+        if live { defaults.set(m, forKey: "minutes") }
+        restartTimer()
+    }
+
+    /// Keeps the number fresh while the panel is closed. Without the number there is nothing to do.
+    private func restartTimer() {
+        timer?.cancel()
+        timer = nil
+        guard live, polls, showsNumber else { return }
+        timer = Task { [weak self] in
+            while !Task.isCancelled {
+                // Its own task, so changing the setting does not cut a check short.
+                await Task { [weak self] in await self?.checkIfOld() }.value
+                guard let wait = self?.nextCheck else { return }
+                try? await Task.sleep(for: wait)
             }
         }
     }
+
+    /// Sooner after a failed check, which is likely just after your Mac wakes, before it is online.
+    var nextCheck: Duration { .seconds(gitHubFailed ? 60 : minutes * 60) }
 
     private func moveSettings(from domain: String) {
         guard !defaults.bool(forKey: "movedSettings") else { return }
@@ -115,29 +153,69 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Asks GitHub and Plane, unless Kip did so within the last minute, or the time you give.
+    func checkIfOld(_ age: TimeInterval = 60) async {
+        async let prs: Void = refreshPRs(ifOlderThan: age)
+        async let tickets: Void = refreshTickets(ifOlderThan: age)
+        _ = await (prs, tickets)
+    }
+
+    /// Checks everything now, however recent the last check was.
+    func sync() async {
+        guard live else { return say("This is the demo, so there is nothing to check") }
+        guard !syncing else { return }
+        syncing = true
+        async let prs: Void = refreshPRs()
+        async let tickets: Void = refreshTickets()
+        async let servers: Void = refreshServers()
+        _ = await (prs, tickets, servers)
+        syncing = false
+    }
+
+    var updatedText: String {
+        guard let updated else { return "Check now" }
+        let age = now().timeIntervalSince(updated)
+        return "Check now. Updated " + (age < 60 ? "just now" : updated.formatted(.relative(presentation: .numeric, unitsStyle: .wide)))
+    }
+
+    /// No age means always check. A time in the future means the Mac's clock was moved back, so it counts as old.
+    private func isOld(_ last: Date, _ age: TimeInterval) -> Bool {
+        age <= 0 || !(0..<age).contains(now().timeIntervalSince(last))
+    }
+
     /// Runs for as long as the panel is open.
     func watch() async {
         guard live else { return }
-        if Date.now.timeIntervalSince(lastPRs) > 30 { Task { await refreshPRs() } }
-        if Date.now.timeIntervalSince(lastTickets) > 30 { Task { await refreshTickets() } }
+        var age: TimeInterval = 60
         while !Task.isCancelled {
+            Task { [age] in await checkIfOld(age) }  // Its own task, so closing the panel does not cut it short.
+            age = 180  // While the panel stays open, every 3 minutes is enough.
             await refreshServers()
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: tick)
         }
     }
 
-    func refreshPRs() async {
-        guard live, !fetchingPRs else { return }
-        fetchingPRs = true
-        defer { fetchingPRs = false }
+    func refreshPRs(ifOlderThan age: TimeInterval = 0) async {
+        guard live, isOld(lastPRs, age) else { return }
+        if let prCheck { return await prCheck.value }  // Already asking, so wait for that answer.
+        let check = Task { await askGitHub() }
+        prCheck = check
+        await check.value
+        prCheck = nil
+    }
+
+    private func askGitHub() async {
+        lastPRs = now()
+        gitHubFailed = true
         do {
             let found = try await fetchPRs()
+            gitHubFailed = false
             let asked = Set(found.prs.filter { $0.reason == .reviewRequested }.map(\.id))
             // Once GitHub has caught up, a new request for the same commit is a real one.
             approved = approved.filter { now().timeIntervalSince($0.value.at) < 600 && (found.warning != nil || asked.contains($0.key)) }
             prs = found.prs.filter { approved[$0.id]?.sha != $0.headSHA || $0.reason != .reviewRequested }
             prError = found.warning
-            lastPRs = .now
+            updated = now()
             // A draft leaves the list and can come back with new commits, so forget only after a month away.
             for pr in found.prs { opened[pr.id]?.seen = now() }
             opened = opened.filter { now().timeIntervalSince($0.value.seen) < 30 * 86_400 }
@@ -192,7 +270,7 @@ final class Store: ObservableObject {
         }
         planeTurn += 1
         defaults.set(p.workspace, forKey: workspaceKey)
-        plane = p; planeUser = user; tickets = found; ticketError = nil; loadedTickets = true; lastTickets = .now
+        plane = p; planeUser = user; tickets = found; ticketError = nil; loadedTickets = true; lastTickets = now()
         planeKey = .idle; states = [:]; statesRead = [:]
         if let older = older?.keychain {
             do { try await onKeychain { _ in try older.delete() } } catch { say(Self.stillThere([older.service])) }
@@ -225,9 +303,9 @@ final class Store: ObservableObject {
         return try await job.value
     }
 
-    func refreshTickets() async {
-        guard live, let plane else { return }
-        lastTickets = .now
+    func refreshTickets(ifOlderThan age: TimeInterval = 0) async {
+        guard live, let plane, isOld(lastTickets, age) else { return }
+        lastTickets = now()
         planeTurn += 1
         let turn = planeTurn
         do {

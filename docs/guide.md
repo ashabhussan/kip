@@ -5,6 +5,7 @@ Click a row to open it. Point at it to see its buttons.
 - [Pull requests](#pull-requests)
 - [Plane tickets](#plane-tickets)
 - [Dev servers](#dev-servers)
+- [When Kip checks](#when-kip-checks)
 - [Hiding things](#hiding-things)
 - [Choosing a browser](#choosing-a-browser)
 - [Updating and uninstalling](#updating-and-uninstalling)
@@ -42,6 +43,14 @@ Kip finds Node, Bun, Python, Ruby and similar servers in your home folder, plus 
 **A server is missing?** Compiled programs, such as Go or Rust servers, and projects in hidden folders show up only after you add them.
 
 **A saved server shows as stopped?** Its port and folder must match what is running. A container also matches if its Compose file is in a folder above, or if Kip started it.
+
+## When Kip checks
+
+- **When you open it,** unless it checked within the last minute. While it stays open, it checks every 3 minutes.
+- **When you press the sync button** or ⌘R.
+- **In the background,** every 3 minutes, to keep the number in the menu bar fresh. Change the time in **Settings > Check every**. If GitHub does not answer, Kip tries again after a minute.
+
+Turn off **Settings > Show number in the menu bar** and Kip checks nothing while its panel is closed.
 
 ## Hiding things
 

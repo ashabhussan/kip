@@ -39,7 +39,7 @@ struct KipApp: App {
             Panel(store: store)
         } label: {
             Image(nsImage: Logo.menuBar)
-            if !store.shownPRs.isEmpty { Text("\(store.shownPRs.count)") }
+            if store.showsNumber, !store.shownPRs.isEmpty { Text("\(store.shownPRs.count)") }
         }
         .menuBarExtraStyle(.window)
     }

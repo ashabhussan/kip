@@ -265,6 +265,11 @@ struct Panel: View {
             Text(store.message ?? "\(store.shownServers.filter { $0.isOn && !$0.crashing }.count) running").foregroundStyle(.secondary).lineLimit(3).help(store.message ?? "")
             if let id = store.undoID { Button("Undo") { store.unignore(id) }.buttonStyle(.plain).fontWeight(.medium) }
             Spacer()
+            Button { Task { await store.sync() } } label: {
+                Label("Sync", systemImage: "arrow.clockwise").opacity(store.syncing ? 0 : 1)
+                    .overlay { if store.syncing { ProgressView().controlSize(.small) } }
+            }
+            .labelStyle(.iconOnly).buttonStyle(.plain).disabled(store.syncing).keyboardShortcut("r").help(store.updatedText)
             Button("Add server", systemImage: "plus") { editing = SavedServer(name: "", folder: "~/", command: "", port: 3000) }
                 .labelStyle(.iconOnly).buttonStyle(.plain).help("Add server")
             Menu("Settings", systemImage: "gearshape") {
@@ -277,6 +282,12 @@ struct Panel: View {
                 }
                 Button("Plane") { connecting = true }
                 Button("Links") { linking = true }
+                Toggle("Show number in the menu bar", isOn: Binding(get: { store.showsNumber }, set: { store.setShowsNumber($0) }))
+                if store.showsNumber {
+                    Picker("Check every", selection: Binding(get: { store.minutes }, set: { store.setMinutes($0) })) {
+                        ForEach(Store.minuteChoices, id: \.self) { Text($0 == 1 ? "1 minute" : $0 == 60 ? "1 hour" : "\($0) minutes").tag($0) }
+                    }
+                }
                 Toggle("Open at login", isOn: Binding(get: { store.opensAtLogin }, set: { store.setOpensAtLogin($0) }))
                 Divider()
                 Button("Version \(Kip.version)") { NSWorkspace.shared.open(Kip.releases) }.help("See what is new")
