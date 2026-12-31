@@ -23,7 +23,8 @@ cat > $APP/Contents/Info.plist <<'P'
 P
 # The certificate from setup-signing.sh, or an unnamed signature when there is none.
 ID=$(security find-identity -p codesigning | awk '/"Perch Local Signing"/{print $2; exit}')
-codesign --force --sign "${ID:--}" $APP
+# The hardened runtime stops other programs loading code into Perch to read its token.
+codesign --force --options runtime --sign "${ID:--}" $APP
 codesign --verify --strict $APP
 echo "Built $PWD/$APP"
 echo "If Plane is connected, macOS will ask once to let this build read the token. Choose Always Allow."
