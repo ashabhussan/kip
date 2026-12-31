@@ -31,7 +31,7 @@ private actor FakePlane {
         defaults = UserDefaults(suiteName: name)!
         keychain = Keychain(service: "local.kip.test.\(UUID().uuidString)")
     }
-    func store(live: Bool = true) -> Store { Store(live: live, polls: false, defaults: defaults, keychain: keychain) }
+    func store(live: Bool = true, polls: Bool = false) -> Store { Store(live: live, polls: polls, defaults: defaults, keychain: keychain) }
     func cleanUp() {
         defaults.removePersistentDomain(forName: name)
         try? keychain.delete()
@@ -335,4 +335,31 @@ private final class Prompt: @unchecked Sendable {
     await first.value
     await second.value
     #expect(asked == 2 && !store.syncing && store.updated != nil && store.loadedServers)
+}
+
+@MainActor @Test func withoutTheNumberNothingRunsInTheBackground() {
+    let kit = Kit(); defer { kit.cleanUp() }
+    kit.defaults.set(false, forKey: "showsNumber")  // Set first, so this test never asks the real GitHub.
+    let store = kit.store(polls: true)
+    #expect(!store.showsNumber && store.timer == nil)
+    store.setMinutes(30)
+    #expect(store.timer == nil && kit.store().minutes == 30)
+
+    kit.defaults.set(0, forKey: "minutes")
+    #expect(kit.store().minutes == 3)  // Never a time that is not in the menu.
+}
+
+@MainActor @Test func theNumberSwitchStartsAndStopsTheTimer() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    kit.defaults.set(false, forKey: "showsNumber")
+    let store = kit.store(polls: true)
+    var asked = 0
+    store.fetchPRs = { asked += 1; return GitHub.Found(prs: []) }
+    store.setShowsNumber(true)
+    let timer = try #require(store.timer)
+    while asked == 0 { try await Task.sleep(for: .milliseconds(5)) }
+    store.setMinutes(60)
+    #expect(timer.isCancelled && store.timer != nil)
+    store.setShowsNumber(false)
+    #expect(store.timer == nil && !kit.store().showsNumber)
 }

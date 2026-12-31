@@ -19,6 +19,12 @@ final class Store: ObservableObject {
     @Published private(set) var planeKey = KeyState.idle
     @Published var loadedPRs = false
     @Published private(set) var syncing = false
+    /// The number in the menu bar is the only reason to check while the panel is closed.
+    @Published private(set) var showsNumber = true
+    @Published private(set) var minutes = 3
+    static let minuteChoices = [1, 3, 5, 15, 30, 60]
+    private let polls: Bool
+    private(set) var timer: Task<Void, Never>?
     /// When GitHub last answered.
     @Published private(set) var updated: Date?
     @Published var loadedServers = false
@@ -79,6 +85,7 @@ final class Store: ObservableObject {
     /// `polls` is off in tests, which bring their own settings and keychain item.
     init(live: Bool = true, polls: Bool = true, defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "io.github.ashabhussan.kip.plane"), older: Older? = nil) {
         self.live = live
+        self.polls = polls
         self.defaults = defaults
         self.keychain = keychain
         self.older = older
@@ -96,16 +103,37 @@ final class Store: ObservableObject {
         if let data = defaults.data(forKey: openedKey) {
             opened = (try? JSONDecoder().decode([String: Opened].self, from: data)) ?? [:]
         }
+        showsNumber = defaults.object(forKey: "showsNumber") as? Bool ?? true
+        if let saved = defaults.object(forKey: "minutes") as? Int, Self.minuteChoices.contains(saved) { minutes = saved }
+        restartTimer()
         guard polls else { return }
         // Separate, because macOS may be waiting for you to answer its keychain question.
         Task { [weak self] in await self?.loadPlane() }
-        // Keeps the menu bar count fresh while the panel is closed.
-        Task { [weak self] in
-            while let self {
-                async let prs: Void = self.refreshPRs()
-                async let tickets: Void = self.refreshTickets()
-                _ = await (prs, tickets)
-                try? await Task.sleep(for: .seconds(180))
+    }
+
+    func setShowsNumber(_ on: Bool) {
+        showsNumber = on
+        if live { defaults.set(on, forKey: "showsNumber") }
+        restartTimer()
+    }
+
+    func setMinutes(_ m: Int) {
+        minutes = m
+        if live { defaults.set(m, forKey: "minutes") }
+        restartTimer()
+    }
+
+    /// Keeps the number fresh while the panel is closed. Without the number there is nothing to do.
+    private func restartTimer() {
+        timer?.cancel()
+        timer = nil
+        guard live, polls, showsNumber else { return }
+        let wait = Duration.seconds(minutes * 60)
+        timer = Task { [weak self] in
+            while !Task.isCancelled {
+                // Its own task, so changing the setting does not cut a check short.
+                await Task { [weak self] in await self?.checkIfOld() }.value
+                try? await Task.sleep(for: wait)
             }
         }
     }

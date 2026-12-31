@@ -282,6 +282,12 @@ struct Panel: View {
                 }
                 Button("Plane") { connecting = true }
                 Button("Links") { linking = true }
+                Toggle("Show number in the menu bar", isOn: Binding(get: { store.showsNumber }, set: { store.setShowsNumber($0) }))
+                if store.showsNumber {
+                    Picker("Check every", selection: Binding(get: { store.minutes }, set: { store.setMinutes($0) })) {
+                        ForEach(Store.minuteChoices, id: \.self) { Text($0 == 1 ? "1 minute" : $0 == 60 ? "1 hour" : "\($0) minutes").tag($0) }
+                    }
+                }
                 Toggle("Open at login", isOn: Binding(get: { store.opensAtLogin }, set: { store.setOpensAtLogin($0) }))
                 Divider()
                 Button("Version \(Kip.version)") { NSWorkspace.shared.open(Kip.releases) }.help("See what is new")
