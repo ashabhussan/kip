@@ -55,8 +55,18 @@ enum Snapshot {
             Server(id: "2", name: "API", ports: [4000], kind: .stopped),
             Server(id: "3", name: "mongo-setup", ports: [], kind: .container(id: "x"), crashing: true),
         ]
+        if !CommandLine.arguments.contains("--no-plane") {
+            store.plane = Plane(workspace: "sample", key: "")
+            let doing = TicketState(id: "a", name: "In progress", group: "started"), todo = TicketState(id: "b", name: "Todo", group: "unstarted")
+            store.tickets = [
+                Ticket(id: "t1", key: "WEB-214", title: "Published page shows old favicon", priority: "high", projectID: "p", state: doing),
+                Ticket(id: "t2", key: "WEB-198", title: "Let users duplicate a section", priority: "none", due: "2026-01-09", projectID: "p", state: todo),
+            ]
+            store.states = ["p": [todo, doing]]
+            store.loadedTickets = true
+        }
         store.loadedPRs = true; store.loadedServers = true
-        let host = NSHostingView(rootView: Panel(store: store, scrolls: false, query: query, confirming: confirming))
+        let host = NSHostingView(rootView: Panel(store: store, scrolls: false, query: query, confirming: confirming, connecting: CommandLine.arguments.contains("--connect")))
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = host

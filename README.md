@@ -1,6 +1,6 @@
 # Perch
 
-A Mac menu bar app that watches your work: pull requests waiting on you, and the dev servers running on your Mac.
+A Mac menu bar app that watches your work: pull requests waiting on you, your Plane tickets, and the dev servers running on your Mac.
 
 ## Run it
 
@@ -12,9 +12,14 @@ Look for the bird in the menu bar. It needs macOS 14 or later, Apple's command l
 ## What it shows
 
 - **Pull requests:** reviews requested from you, plus your own that have failing checks, requested changes, or approval to merge. Your own drop off after 30 quiet days. Drafts are hidden.
+- **Plane tickets:** open tickets assigned to you in every project, in-progress ones first. Move one to another state from its Move menu.
 - **Dev servers:** Node, Bun, Python, Ruby, Go and similar processes running from a folder in your home folder, databases, and running Docker containers. Containers stuck in a restart loop are shown in red.
 
 Approve and Stop all ask for a second click. Approve covers only the commit Perch loaded.
+
+## Connecting Plane
+
+Press Connect in the panel, then enter your workspace and a personal access token (in Plane: Profile settings, Personal Access Tokens). Perch checks the token before saving it in your Mac's keychain. After a rebuild, macOS may ask you to allow access to it again. To change or remove it, right-click the "Your Plane tickets" heading. Only Plane Cloud is supported.
 
 ## Starting servers
 

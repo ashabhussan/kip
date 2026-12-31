@@ -43,20 +43,25 @@ struct Panel: View {
     @State var query = ""
     @State var confirming: String?
     @State private var editing: SavedServer?
+    @State var connecting = false
+    @State private var showAll = false
+    private let shortList = 6
 
     private func match(_ text: String) -> Bool { query.isEmpty || text.localizedCaseInsensitiveContains(query) }
 
     var body: some View {
         VStack(spacing: 0) {
-            if let editing {
+            if connecting {
+                PlaneForm(store: store) { connecting = false }
+            } else if let editing {
                 ServerForm(server: editing, isSaved: store.saved.contains { $0.id == editing.id },
                            save: { store.save($0); self.editing = nil },
                            forget: { store.forget($0); self.editing = nil },
                            cancel: { self.editing = nil })
             } else {
-                TextField("Filter PRs and servers", text: $query).textFieldStyle(.plain).font(.system(size: 14))
+                TextField("Filter PRs, tickets and servers", text: $query).textFieldStyle(.plain).font(.system(size: 14))
                     .padding(.horizontal, 12).frame(height: 36).background(Color.fill, in: .rect(cornerRadius: 8)).padding(12)
-                if scrolls { ScrollView { lists }.frame(height: 440) } else { lists }
+                if scrolls { ScrollView { lists }.frame(height: 540) } else { lists }
                 footer
             }
         }
@@ -78,6 +83,8 @@ struct Panel: View {
             else if prs.isEmpty { note(!store.loadedPRs ? "Checking GitHub" : query.isEmpty ? "Nothing is waiting on you." : "No matches.") }
             ForEach(prs) { prRow($0) }
 
+            ticketList
+
             let servers = store.servers.filter { match($0.name + " " + $0.detail) }
             heading("Dev servers") {
                 if store.servers.contains(where: \.isOn) {
@@ -91,6 +98,44 @@ struct Panel: View {
             ForEach(servers) { serverRow($0) }
         }
         .padding(.horizontal, 16).padding(.bottom, 10)
+    }
+
+    @ViewBuilder private var ticketList: some View {
+        let found = store.tickets.filter { match($0.title + " " + $0.detail) }
+        let short = !showAll && query.isEmpty && found.count > shortList
+        heading("Your Plane tickets") {
+            if store.plane == nil {
+                Button("Connect") { connecting = true }.buttonStyle(.plain).foregroundStyle(Color.act)
+            } else if found.count > shortList && query.isEmpty {
+                Button(showAll ? "Show fewer" : "Show all \(found.count)") { showAll.toggle() }.buttonStyle(.plain).foregroundStyle(Color.act)
+            }
+        }
+        .contextMenu { if store.plane != nil { Button("Plane settings") { connecting = true } } }
+        if store.plane == nil { note("Connect Plane to see the tickets assigned to you.") }
+        else {
+            if let e = store.ticketError {
+                note(e, bad: true)
+                Button("Plane settings") { connecting = true }.buttonStyle(Pill()).padding(.bottom, 8)
+            } else if found.isEmpty { note(!store.loadedTickets ? "Checking Plane" : query.isEmpty ? "No open tickets." : "No matches.") }
+            ForEach(short ? Array(found.prefix(shortList)) : found) { ticketRow($0) }
+        }
+    }
+
+    private func ticketRow(_ t: Ticket) -> some View {
+        row(t.title, t.detail, bad: t.isOverdue()) {
+            if store.busy.contains(t.id) { ProgressView().controlSize(.small) }
+            else {
+                if let states = store.states[t.projectID] {
+                    Menu("Move") {
+                        ForEach(states.filter { $0.id != t.state.id }) { s in
+                            Button(s.name) { Task { await store.move(t, to: s) } }
+                        }
+                    }
+                    .menuStyle(.button).buttonStyle(Pill()).menuIndicator(.hidden).fixedSize()
+                }
+                if let plane = store.plane { Button("Open") { NSWorkspace.shared.open(plane.url(t)) }.buttonStyle(Pill()) }
+            }
+        }
     }
 
     private func heading<V: View>(_ text: String, @ViewBuilder _ side: () -> V) -> some View {
@@ -164,6 +209,54 @@ struct Panel: View {
             Button("Quit") { NSApp.terminate(nil) }
         }
         .buttonStyle(.plain).font(.system(size: 12, weight: .medium)).padding(.horizontal, 16).frame(minHeight: 42).background(Color.fill)
+    }
+}
+
+struct PlaneForm: View {
+    @ObservedObject var store: Store
+    let close: () -> Void
+    @State private var workspace = ""
+    @State private var key = ""
+    @State private var error: String?
+    @State private var checking = false
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12) {
+            Text(store.plane == nil ? "Connect Plane" : "Plane settings").font(.system(size: 15, weight: .semibold))
+            if let plane = store.plane { Text("Connected to \(plane.workspace).").font(.system(size: 13)) }
+            Text("In Plane, open Profile settings, then Personal Access Tokens, and add a token. It can do anything you can do in Plane. Perch keeps it in your Mac's keychain.")
+                .font(.system(size: 13)).foregroundStyle(Color.mute).fixedSize(horizontal: false, vertical: true)
+            label("Workspace name or link")
+            TextField("app.plane.so/your-workspace", text: $workspace).textFieldStyle(.roundedBorder)
+            label("API token")
+            SecureField("Paste the token", text: $key).textFieldStyle(.roundedBorder)
+            if let error { Text(error).font(.system(size: 13)).foregroundStyle(Color.bad).fixedSize(horizontal: false, vertical: true) }
+            HStack {
+                if store.plane != nil { Button("Disconnect") { store.disconnectPlane(); close() }.buttonStyle(Pill()) }
+                Spacer()
+                if checking { ProgressView().controlSize(.small) }
+                Button("Cancel", action: close).buttonStyle(Pill())
+                Button("Connect", action: connect).buttonStyle(Pill(main: true)).disabled(!ready).opacity(ready ? 1 : 0.5)
+            }
+        }
+        .padding(16)
+        .onAppear { workspace = store.plane?.workspace ?? "" }
+    }
+
+    private var ready: Bool { !workspace.isEmpty && !key.isEmpty && !checking }
+
+    private func label(_ text: String) -> some View {
+        Text(text).font(.system(size: 12)).foregroundStyle(Color.mute).padding(.bottom, -8)
+    }
+
+    private func connect() {
+        checking = true
+        error = nil
+        Task {
+            do { try await store.connect(workspace: workspace, key: key); key = ""; close() }
+            catch { self.error = error.localizedDescription }
+            checking = false
+        }
     }
 }
 
