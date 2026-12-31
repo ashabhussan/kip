@@ -141,6 +141,7 @@ final class Store: ObservableObject {
             for pr in found.prs { opened[pr.id]?.seen = now() }
             opened = opened.filter { now().timeIntervalSince($0.value.seen) < 30 * 86_400 }
             saveOpened()
+        } catch let e as GitHub.SetupNeeded { prError = e.localizedDescription
         } catch { prError = "GitHub did not answer: \(error.localizedDescription)" }
         loadedPRs = true
     }

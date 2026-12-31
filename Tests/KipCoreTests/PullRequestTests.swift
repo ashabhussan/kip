@@ -44,3 +44,9 @@ private let one = """
     #expect(try GitHub.parseHead(Data(#"{"data":{"node":{"headRefOid":"f00"}}}"#.utf8)) == "f00")
     #expect(throws: (any Error).self) { try GitHub.parseHead(Data(#"{"data":{"node":null}}"#.utf8)) }
 }
+
+@Test func firstRunSaysWhatToDo() {
+    #expect(GitHub.setup(for: "gh is not installed")?.localizedDescription.contains("cli.github.com") == true)
+    #expect(GitHub.setup(for: "To get started with GitHub CLI, please run:  gh auth login")?.localizedDescription.hasPrefix("Sign in") == true)
+    #expect(GitHub.setup(for: "HTTP 502") == nil)
+}
