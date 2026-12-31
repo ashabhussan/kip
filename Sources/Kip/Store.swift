@@ -65,15 +65,20 @@ final class Store: ObservableObject {
     var sendApproval: (PullRequest) async throws -> Void = { try await GitHub.approve($0) }
     private let workspaceKey = "planeWorkspace"
     private let keychain: Keychain
+    private let older: Older?
+    /// Where the app kept its settings and Plane key when it was called Perch.
+    struct Older { var domain = "local.perch.app", keychain = Keychain(service: "local.perch.plane") }
     private var planeUser: String?
     private var lastTickets = Date.distantPast
 
     /// `polls` is off in tests, which bring their own settings and keychain item.
-    init(live: Bool = true, polls: Bool = true, defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "io.github.ashabhussan.kip.plane")) {
+    init(live: Bool = true, polls: Bool = true, defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "io.github.ashabhussan.kip.plane"), older: Older? = nil) {
         self.live = live
         self.defaults = defaults
         self.keychain = keychain
+        self.older = older
         guard live else { return }
+        if let older { moveSettings(from: older.domain) }
         if let data = defaults.data(forKey: ignoredKey) {
             ignored = (try? JSONDecoder().decode(IgnoreList.self, from: data)) ?? IgnoreList()
         }
@@ -97,6 +102,15 @@ final class Store: ObservableObject {
                 _ = await (prs, tickets)
                 try? await Task.sleep(for: .seconds(180))
             }
+        }
+    }
+
+    private func moveSettings(from domain: String) {
+        guard !defaults.bool(forKey: "movedSettings") else { return }
+        defaults.set(true, forKey: "movedSettings")
+        let old = defaults.persistentDomain(forName: domain) ?? [:]
+        for k in [key, ignoredKey, linksKey, openedKey, workspaceKey] where defaults.object(forKey: k) == nil {
+            if let value = old[k] { defaults.set(value, forKey: k) }
         }
     }
 
@@ -135,8 +149,14 @@ final class Store: ObservableObject {
     func loadPlane() async {
         guard live, plane == nil, planeKey != .waiting, let workspace = defaults.string(forKey: workspaceKey) else { return }
         planeKey = .waiting
-        let keychain = keychain, turn = planeTurn
-        let secret = await Task.detached { keychain.read() }.value
+        let turn = planeTurn, older = older?.keychain
+        let secret = try? await onKeychain { k -> String? in
+            if let now = k.read() { return now }
+            guard let old = older?.read() else { return nil }
+            try k.write(old)
+            try? older?.delete()
+            return old
+        }
         guard turn == planeTurn, plane == nil else { return }  // You connected or disconnected meanwhile.
         guard let secret else { planeKey = .unreadable; return }
         planeKey = .idle

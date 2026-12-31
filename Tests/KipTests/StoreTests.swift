@@ -248,3 +248,23 @@ private final class Prompt: @unchecked Sendable {
     #expect(kit.keychain.read() == (disconnect ? nil : "old"))
     #expect(kit.defaults.string(forKey: "planeWorkspace") == (disconnect ? nil : "acme"))
 }
+
+@MainActor @Test func settingsAndKeyMoveFromPerchOnce() async throws {
+    let old = Kit(), kit = Kit()
+    defer { old.cleanUp(); kit.cleanUp() }
+    old.defaults.set("acme", forKey: "planeWorkspace")
+    old.store().ignore("pr:1", title: "One")
+    try old.keychain.write("secret")
+    func open() -> Store {
+        Store(polls: false, defaults: kit.defaults, keychain: kit.keychain, older: .init(domain: old.name, keychain: old.keychain))
+    }
+    let store = open()
+    #expect(store.ignored.contains("pr:1"))
+    await store.loadPlane()
+    #expect(store.plane?.workspace == "acme")
+    #expect(kit.keychain.read() == "secret" && old.keychain.read() == nil)
+
+    // Disconnecting sticks: the old settings are not copied again.
+    await store.disconnectPlane()
+    #expect(open().plane == nil && kit.defaults.string(forKey: "planeWorkspace") == nil)
+}

@@ -26,7 +26,7 @@ enum Main {
 }
 
 struct KipApp: App {
-    @StateObject private var store = CommandLine.arguments.contains("--demo") ? Store.sample() : Store()
+    @StateObject private var store = CommandLine.arguments.contains("--demo") ? Store.sample() : Store(older: Store.Older())
     var body: some Scene {
         MenuBarExtra {
             Panel(store: store)
