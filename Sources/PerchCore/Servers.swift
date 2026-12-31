@@ -6,6 +6,8 @@ public struct SavedServer: Codable, Identifiable, Equatable {
     public var folder: String
     public var command: String
     public var port: Int
+    /// The container its command was seen to start, for commands such as "make db" that do not mention Docker.
+    public var container: String?
     public init(name: String, folder: String, command: String, port: Int) {
         self.name = name; self.folder = folder; self.command = command; self.port = port
     }
@@ -156,11 +158,15 @@ public enum Servers {
     /// The port alone is not enough: most projects use 3000. The folder has to fit too.
     static func fits(_ r: Server, _ s: SavedServer) -> Bool {
         guard r.ports.contains(s.port), !r.forwards else { return false }
+        if r.isContainer, r.name == s.container { return true }
         if let folder = r.workingFolder {
+            // One Compose file at the top of a project often serves the folders inside it.
+            if r.isContainer, isInside(s.folder, folder), !isInside(NSHomeDirectory(), folder) { return true }
             // A home folder as the saved folder says nothing, so there it has to be exact.
             return isInside(folder, s.folder) && (!isInside(NSHomeDirectory(), s.folder) || isInside(s.folder, folder))
         }
-        // A container started without Compose has no folder. Believe it only if the command uses Docker.
+        // A container started without Compose has no folder. Believe it only if the command uses Docker,
+        // or if Perch saw the command start it, above.
         return r.isContainer ? s.command.contains("docker") : true
     }
 

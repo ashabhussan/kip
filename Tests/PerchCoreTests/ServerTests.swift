@@ -129,3 +129,18 @@ private func running(_ pid: Int32, _ name: String, _ port: Int, in folder: Strin
     let alone = Servers.merge(running: [lima], saved: [saved])
     #expect(alone.map(\.kind) == [.stopped] && alone[0].blockedBy == "limactl")
 }
+
+@Test func aComposeFileAboveTheFolderFits() {
+    let api = SavedServer(name: "API", folder: "/h/repo/apps/api", command: "make up", port: 4000)
+    func box(_ folder: String?) -> Server { Server(id: "docker-1", name: "repo-api", ports: [4000], kind: .container(id: "1"), workingFolder: folder) }
+    #expect(Servers.fits(box("/h/repo"), api))
+    #expect(!Servers.fits(box("/h/other"), api) && !Servers.fits(box("/"), api) && !Servers.fits(box(nil), api))
+    var known = api
+    known.container = "repo-api"
+    #expect(Servers.fits(box(nil), known))
+}
+
+@Test func serversSavedByAnOlderPerchStillLoad() throws {
+    let old = #"[{"id":"81A0F517-C669-4F9B-91BE-7A0A9001C244","name":"Web","folder":"/x","command":"pnpm dev","port":3000}]"#
+    #expect(try JSONDecoder().decode([SavedServer].self, from: Data(old.utf8)).first?.container == nil)
+}

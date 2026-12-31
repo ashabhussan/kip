@@ -106,3 +106,34 @@ private func pr(_ sha: String) -> PullRequest {
     await demo.stop([web])
     #expect(demo.message == "Web app stopped" && demo.busy.isEmpty)
 }
+
+private func command(_ line: String) throws -> Process {
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/bin/sh")
+    p.arguments = ["-c", line]
+    try p.run()
+    return p
+}
+
+@MainActor private func add(_ s: SavedServer, to store: Store) async {
+    store.save(s)
+    await store.refreshServers()
+}
+
+@MainActor @Test func aContainerStartedByMakeIsRecognised() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var boxes: [Server] = []
+    store.findProcesses = { _ in [] }
+    store.findContainers = { boxes }
+    store.startChecks = (3, .milliseconds(5))
+    store.launch = { _ in
+        boxes = [Server(id: "docker-1", name: "shop-db", ports: [5433], kind: .container(id: "1"))]
+        return try command("true")
+    }
+    await add(SavedServer(name: "DB", folder: "/h/shop", command: "make db", port: 5433), to: store)
+    await store.toggle(try #require(store.servers.first))
+    #expect(store.servers.map(\.name) == ["DB"] && store.servers[0].isOn)
+    #expect(store.message == "DB is running")
+    #expect(kit.store().saved.first?.container == "shop-db")
+}

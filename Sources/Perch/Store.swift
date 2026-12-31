@@ -46,6 +46,11 @@ final class Store: ObservableObject {
     private var statesRead: [String: Date] = [:]
     private var messageTurn = 0
     private var lastContainers: [Server] = []
+    var findProcesses: ([SavedServer]) async throws -> [Server] = { try await Servers.processes(saved: $0) }
+    var findContainers: () async -> [Server]? = { await Servers.containers() }
+    var launch: (SavedServer) throws -> Process = { try Servers.start($0) }
+    /// How often, and how many times, to look for the port of a server that was just started.
+    var startChecks = (count: 40, pause: Duration.milliseconds(750))
     var fetchPRs: () async throws -> GitHub.Found = { try await GitHub.fetch() }
     var sendApproval: (PullRequest) async throws -> Void = { try await GitHub.approve($0) }
     private let workspaceKey = "planeWorkspace"
@@ -192,9 +197,9 @@ final class Store: ObservableObject {
 
     func refreshServers() async {
         guard live else { return }
-        async let containers = Servers.containers()
+        async let containers = findContainers()
         do {
-            let processes = try await Servers.processes(saved: saved)
+            let processes = try await findProcesses(saved)
             if let now = await containers { lastContainers = now }  // Too slow to answer: keep the last list.
             servers = Servers.merge(running: processes + lastContainers, saved: saved)
             serverError = nil
@@ -229,15 +234,26 @@ final class Store: ObservableObject {
         guard let saved = s.saved else { return }
         await work(s.id, done: "\(s.name) is running") {
             if let other = s.blockedBy { throw ShellError("Port \(saved.port) is used by \(other)") }
-            let process = try Servers.start(saved)
-            for _ in 0..<40 {
-                try await Task.sleep(for: .milliseconds(750))
+            let before = Set(self.lastContainers.map(\.id))
+            let process = try self.launch(saved)
+            for _ in 0..<self.startChecks.count {
+                try await Task.sleep(for: self.startChecks.pause)
                 await self.refreshServers()
+                self.adopt(self.lastContainers.first { $0.ports.contains(saved.port) && !before.contains($0.id) }, for: saved)
                 if self.servers.contains(where: { $0.id == s.id && $0.isOn }) { return }
                 if !process.isRunning && process.terminationStatus != 0 { throw ShellError("\(s.name) stopped right away. See its log.") }
             }
             throw ShellError("\(s.name) has not opened port \(saved.port) yet. See its log.")
         }
+    }
+
+    /// The port was free before the command ran, so a new container on it belongs to this server.
+    private func adopt(_ box: Server?, for s: SavedServer) {
+        guard let box, let i = saved.firstIndex(where: { $0.id == s.id }), saved[i].container != box.name,
+              servers.contains(where: { $0.id == s.id.uuidString && !$0.isOn }) else { return }
+        saved[i].container = box.name
+        defaults.set(try? JSONEncoder().encode(saved), forKey: key)
+        servers = Servers.merge(running: servers.filter { $0.saved == nil }, saved: saved)
     }
 
     /// Stops only the servers it is given, and reports every one that did not stop.
