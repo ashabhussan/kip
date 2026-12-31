@@ -25,16 +25,33 @@ Plane and Docker are optional.
 
 ## Install
 
-You need macOS 14 or later and the [GitHub CLI](https://cli.github.com).
+You need macOS 14 or later and the [GitHub CLI](https://cli.github.com). If you have not used it before, run `gh auth login` first.
+
+Paste this in Terminal, then drag Kip to Applications:
+
+```sh
+cd ~/Downloads
+gh release download -R ashabhussan/kip -p '*.dmg' &&
+gh attestation verify Kip-*.dmg -R ashabhussan/kip &&
+open Kip-*.dmg
+```
+
+The second command checks that GitHub built the file from this code. If it fails, do not open the file.
+
+<details>
+<summary><b>Or download it in your browser</b></summary>
+
+<br>
+
+macOS blocks the browser download once, because Kip is not signed with a paid Apple developer account.
 
 1. [Download Kip](https://github.com/ashabhussan/kip/releases/latest) and drag it to Applications.
-2. Open it. macOS will block it the first time.
+2. Open it. When macOS blocks it, click **Done**, not Move to Trash.
 3. Go to **System Settings > Privacy & Security** and press **Open Anyway**.
-4. New to the GitHub CLI? Run `gh auth login` in Terminal.
 
-> [!NOTE]
-> macOS blocks Kip because it is not signed with a paid Apple developer account.
-> Only press Open Anyway for a copy from this page. You can also [check your download](docs/guide.md#checking-your-download).
+Only do this for a copy from this page. You can also [check your download](docs/guide.md#checking-your-download).
+
+</details>
 
 ## Privacy
 

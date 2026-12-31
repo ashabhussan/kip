@@ -53,7 +53,7 @@ Press the crossed-out eye to ignore a row. To bring it back, use **Settings > Ig
 
 ## Updating and uninstalling
 
-**To update,** quit Kip and replace it in Applications with the [latest version](https://github.com/ashabhussan/kip/releases/latest). You may need to press **Open Anyway** again. Kip does not check for updates by itself.
+**To update,** quit Kip, delete the old `.dmg` from Downloads, and [install it again](../README.md#install). Choose **Replace** when you drag it to Applications. Kip does not check for updates by itself.
 
 **To uninstall,** first turn off **Settings > Open at login** and disconnect Plane. Then quit Kip and delete it.
 
@@ -68,6 +68,10 @@ gh attestation verify ~/Downloads/Kip-0.1.0.dmg --repo ashabhussan/kip
 If the file was changed, this fails.
 
 ## Problems
+
+**macOS says Kip was not opened.** Click **Done**, not Move to Trash. Then go to **System Settings > Privacy & Security** and press **Open Anyway**.
+
+**`gh attestation` is an unknown command.** Your GitHub CLI is too old. Update it, for example with `brew upgrade gh`.
 
 **I cannot see Kip.** If your menu bar is full, macOS may hide it behind the notch. Quit another menu bar app to make room.
 
