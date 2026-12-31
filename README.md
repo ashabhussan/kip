@@ -33,7 +33,7 @@ Settings, then Links, sets which browser opens GitHub links and which opens Plan
 
 ## Starting servers
 
-Press Save on a running server, or Add server. Perch then lists it when it is off and can start it. A running program counts as that server only if both its port and its folder match. Commands run in your login shell. Point at a saved server to edit it or open its log.
+Press Save on a running server, or Add server. Perch then lists it when it is off and can start it. A running program counts as that server only if both its port and its folder match. A container also counts if its Compose file is in a folder above, or if Perch saw your command start it. Commands run in your login shell. Point at a saved server to edit it or open its log.
 
 ## Development
 

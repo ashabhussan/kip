@@ -7,6 +7,12 @@ extension View {
     @ViewBuilder func panelButton(main: Bool = false) -> some View {
         if main { buttonStyle(.borderedProminent) } else { buttonStyle(.bordered) }
     }
+
+    /// Lets Tab reach a button and Space or Return press it, whatever the keyboard navigation setting in macOS is.
+    /// Holding the key does nothing more, so it cannot run through a confirmation.
+    func keyboardPress(_ run: @escaping () -> Void) -> some View {
+        focusable().onKeyPress(keys: [.space, .return], phases: .down) { _ in run(); return .handled }
+    }
 }
 
 /// One line of the panel. Clicking it opens the item. Its actions show while the pointer or the keyboard is on it,
@@ -28,20 +34,21 @@ struct Row<Actions: View, Fixed: View>: View {
 
     var body: some View {
         HStack(spacing: 9) {
-            if let open { Button(action: open) { text }.buttonStyle(.plain).focused($focused) }
-            else { text.focusable().focused($focused).accessibilityElement(children: .combine) }
+            if let open { Button(action: open) { text }.buttonStyle(.plain).keyboardPress(open) }
+            else { text.focusable().accessibilityElement(children: .combine) }
             if busy { ProgressView().controlSize(.small) }
             else {
                 if hovering || focused || pinned {
                     HStack(spacing: 6) {
                         actions
-                        Button("Ignore", systemImage: "eye.slash", action: ignore).labelStyle(.iconOnly).help("Ignore")
+                        Button("Ignore", systemImage: "eye.slash", action: ignore).labelStyle(.iconOnly).help("Ignore").keyboardPress(ignore)
                     }
                     .panelButton().controlSize(.small)
                 }
                 fixed
             }
         }
+        .focused($focused)  // The whole row, so its buttons stay while you tab through them.
         .padding(.horizontal, 8).padding(.vertical, 5)
         .background(.primary.opacity(hovering ? 0.1 : 0), in: .rect(cornerRadius: 8))
         .onHover { hovering = $0 }
@@ -168,9 +175,8 @@ struct Panel: View {
                 open: { store.openPR(pr) },
                 ignore: { store.ignore(pr.ignoreID, title: "\(pr.repo) #\(pr.number) \(pr.title)") }) {
                 if pr.reason == .reviewRequested && pr.checks != .failed && !changed {
-                    Button(confirming == armed ? "Approve \(pr.headSHA.prefix(7))?" : "Approve") {
-                        confirm(armed) { Task { await store.approve(pr) } }
-                    }
+                    let approve = { confirm(armed) { Task { await store.approve(pr) } } }
+                    Button(confirming == armed ? "Approve \(pr.headSHA.prefix(7))?" : "Approve", action: approve).keyboardPress(approve)
                 }
             } fixed: { EmptyView() }
         }
@@ -231,11 +237,12 @@ struct Panel: View {
                 busy: store.busy.contains(s.id), open: site(s).map { url in { NSWorkspace.shared.open(url) } },
                 ignore: { store.ignore(s.ignoreID, title: s.name) }) {
                 if s.isOn, s.saved == nil, s.folder != nil {
-                    Button("Save") { editing = draft(s) }.help("Save this server so Perch can start it later")
+                    Button("Save") { editing = draft(s) }.help("Save this server so Perch can start it later").keyboardPress { editing = draft(s) }
                 }
                 if let saved = s.saved {
-                    Button("Log", systemImage: "doc.text") { NSWorkspace.shared.open(Servers.logFile(saved)) }.labelStyle(.iconOnly).help("Show log")
-                    Button("Edit", systemImage: "pencil") { editing = saved }.labelStyle(.iconOnly).help("Edit")
+                    let log = { _ = NSWorkspace.shared.open(Servers.logFile(saved)) }
+                    Button("Log", systemImage: "doc.text", action: log).labelStyle(.iconOnly).help("Show log").keyboardPress(log)
+                    Button("Edit", systemImage: "pencil") { editing = saved }.labelStyle(.iconOnly).help("Edit").keyboardPress { editing = saved }
                 }
             } fixed: {
                 Toggle(s.name, isOn: Binding(get: { s.isOn }, set: { _ in Task { await store.toggle(s) } }))
