@@ -34,6 +34,7 @@ You need macOS 14 or later and the [GitHub CLI](https://cli.github.com).
 
 > [!NOTE]
 > macOS blocks Kip because it is not signed with a paid Apple developer account.
+> Only press Open Anyway for a copy from this page. You can also [check your download](docs/guide.md#checking-your-download).
 
 ## Privacy
 
