@@ -101,7 +101,7 @@ final class Store: ObservableObject {
     }
 
     func disconnectPlane() {
-        keychain.delete()
+        try? keychain.delete()
         UserDefaults.standard.removeObject(forKey: workspaceKey)
         plane = nil; planeUser = nil; tickets = []; states = [:]; ticketError = nil; loadedTickets = false
     }

@@ -17,13 +17,23 @@ public struct Keychain {
         return String(decoding: data, as: UTF8.self)
     }
 
+    /// Updates in place, so a failure never loses the secret already saved.
     public func write(_ secret: String) throws {
-        delete()
-        let status = SecItemAdd(item.merging([kSecValueData: Data(secret.utf8)]) { a, _ in a } as CFDictionary, nil)
-        guard status == errSecSuccess else {
-            throw ShellError("Could not save the key: \(SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)")")
-        }
+        let data = [kSecValueData: Data(secret.utf8)] as [CFString: Any]
+        var status = SecItemUpdate(item as CFDictionary, data as CFDictionary)
+        if status == errSecItemNotFound { status = SecItemAdd(item.merging(data) { a, _ in a } as CFDictionary, nil) }
+        try check(status, "Could not save the key")
     }
 
-    public func delete() { SecItemDelete(item as CFDictionary) }
+    /// Throws when the secret may still be there.
+    public func delete() throws {
+        let status = SecItemDelete(item as CFDictionary)
+        if status != errSecItemNotFound { try check(status, "Could not remove the key") }
+    }
+
+    private func check(_ status: OSStatus, _ problem: String) throws {
+        guard status == errSecSuccess else {
+            throw ShellError("\(problem): \(SecCopyErrorMessageString(status, nil) as String? ?? "error \(status)")")
+        }
+    }
 }
