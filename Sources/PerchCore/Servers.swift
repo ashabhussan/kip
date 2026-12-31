@@ -25,6 +25,8 @@ public struct Server: Identifiable, Equatable {
     let workingFolder: String?
     /// False for a program that is only listed because it uses a saved server's port.
     let recognized: Bool
+    /// True for a program that only passes a port on, such as Colima's. Stopping it would stop every container.
+    let forwards: Bool
     /// The port to open in a browser. Databases have none.
     public let webPort: Int?
     /// For a stopped server, what is using its port.
@@ -32,7 +34,8 @@ public struct Server: Identifiable, Equatable {
 
     public init(id: String, name: String, ports: [Int], memoryMB: Int? = nil, folder: String? = nil,
                 kind: Kind, crashing: Bool = false, saved: SavedServer? = nil, workingFolder: String? = nil,
-                recognized: Bool = true, webPort: Int? = nil, blockedBy: String? = nil) {
+                recognized: Bool = true, forwards: Bool = false, webPort: Int? = nil, blockedBy: String? = nil) {
+        self.forwards = forwards
         self.workingFolder = workingFolder; self.recognized = recognized; self.webPort = webPort; self.blockedBy = blockedBy
         self.id = id; self.name = name; self.ports = ports; self.memoryMB = memoryMB; self.folder = folder
         self.kind = kind; self.crashing = crashing; self.saved = saved
@@ -66,6 +69,11 @@ public enum Servers {
     static let runtimes = ["node", "bun", "deno", "python", "ruby", "php", "java", "go", "air", "uvicorn", "gunicorn", "next-server", "workerd", "beam.smp"]
     /// Databases count wherever they run from.
     static let databases = ["postgres", "mongod", "redis-ser", "mysqld"]
+
+    /// Programs that hold a port for a container, a virtual machine or another computer.
+    static let forwarders = ["limactl", "colima", "ssh", "com.docke", "docker", "orbstack", "vpnkit", "gvproxy", "qemu", "podman", "rancher"]
+
+    static func isForwarder(_ command: String) -> Bool { forwarders.contains(where: command.lowercased().hasPrefix) }
 
     public static func isDevServer(command: String, cwd: String?, home: String) -> Bool {
         let c = command.lowercased()
@@ -147,7 +155,7 @@ public enum Servers {
 
     /// The port alone is not enough: most projects use 3000. The folder has to fit too.
     static func fits(_ r: Server, _ s: SavedServer) -> Bool {
-        guard r.ports.contains(s.port) else { return false }
+        guard r.ports.contains(s.port), !r.forwards else { return false }
         if let folder = r.workingFolder {
             // A home folder as the saved folder says nothing, so there it has to be exact.
             return isInside(folder, s.folder) && (!isInside(NSHomeDirectory(), s.folder) || isInside(s.folder, folder))
@@ -158,6 +166,8 @@ public enum Servers {
 
     /// Puts saved servers together with what is running.
     public static func merge(running: [Server], saved: [SavedServer]) -> [Server] {
+        // Containers first: a forwarder holds the same port, and the container is the real answer.
+        let running = running.filter(\.isContainer) + running.filter { !$0.isContainer }
         var rest = running
         let known = saved.map { s -> Server in
             if let i = rest.firstIndex(where: { fits($0, s) }) {
@@ -220,11 +230,12 @@ public enum Servers {
             let folder = folders[l.pid]
             let recognized = isDevServer(command: l.command, cwd: folder, home: home)
             guard recognized || !savedPorts.isDisjoint(with: l.ports) else { return nil }
-            let isProject = folder?.hasPrefix(home + "/") ?? false
+            let forwards = isForwarder(l.command)
+            let isProject = !forwards && folder?.hasPrefix(home + "/") ?? false
             let isDatabase = databases.contains(where: l.command.lowercased().hasPrefix)
             return Server(id: "pid-\(l.pid)", name: isProject ? name(folder: folder!) : l.command, ports: l.ports,
                           memoryMB: info[l.pid]?.memoryMB, folder: isProject ? folder : nil, kind: .process(pid: l.pid),
-                          workingFolder: folder, recognized: recognized, webPort: isDatabase ? nil : l.ports.first)
+                          workingFolder: folder, recognized: recognized && !forwards, forwards: forwards, webPort: isDatabase ? nil : l.ports.first)
         }
     }
 
@@ -260,6 +271,7 @@ public enum Servers {
             // The list can be a few seconds old, and macOS reuses process ids. Only signal a process
             // that still listens on the port we showed.
             guard let l = try await listeners().first(where: { $0.pid == pid }), !Set(l.ports).isDisjoint(with: server.ports) else { return }
+            guard !isForwarder(l.command) else { throw ShellError("\(l.command) serves other programs too, so Perch will not stop it") }
             let info = try await processTable()
             if let parent = info[pid]?.parent, parent > 1, let row = info[parent], isWatcher(row.args),
                info.values.filter({ $0.parent == parent }).count == 1 { kill(parent, SIGTERM) }

@@ -117,3 +117,15 @@ private func running(_ pid: Int32, _ name: String, _ port: Int, in folder: Strin
     #expect(Servers.isWatcher("node --watch server.js") && Servers.isWatcher("node /x/bin/nodemon app.js"))
     #expect(!Servers.isWatcher("node /usr/bin/codex") && !Servers.isWatcher("-zsh") && !Servers.isWatcher("node turbo dev"))
 }
+
+@Test func aPortForwarderIsNeverTheServer() {
+    #expect(["limactl", "ssh", "com.docker.backend", "com.docke", "colima", "OrbStack Helper"].allSatisfy(Servers.isForwarder))
+    #expect(!["node", "python3.12", "server", "postgres"].contains(where: Servers.isForwarder))
+    let saved = SavedServer(name: "Studio", folder: "/h/studio", command: "docker compose up", port: 5433)
+    let lima = Server(id: "pid-9", name: "limactl", ports: [5433], kind: .process(pid: 9), workingFolder: "/h/studio", recognized: false, forwards: true)
+    let box = Server(id: "docker-1", name: "studio-db", ports: [5433], kind: .container(id: "1"), workingFolder: "/h/studio")
+    #expect(Servers.merge(running: [lima, box], saved: [saved]).map(\.kind) == [.container(id: "1")])
+    // Without the container the port is only taken, and there is nothing to stop.
+    let alone = Servers.merge(running: [lima], saved: [saved])
+    #expect(alone.map(\.kind) == [.stopped] && alone[0].blockedBy == "limactl")
+}
