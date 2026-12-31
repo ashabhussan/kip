@@ -18,9 +18,9 @@ enum Main {
 
     /// Prints what the panel would show.
     static func status() async {
-        do { for p in try await GitHub.fetch() { print("PR      ", p.title, "|", p.detail) } }
+        do { for p in try await GitHub.fetch().prs { print("PR      ", p.title, "|", p.detail) } }
         catch { print("GitHub failed:", error.localizedDescription) }
-        do { for s in try await Servers.processes() + Servers.containers() { print("Server  ", s.name, "|", s.detail) } }
+        do { for s in try await Servers.processes() + (Servers.containers() ?? []) { print("Server  ", s.name, "|", s.detail) } }
         catch { print("Servers failed:", error.localizedDescription) }
     }
 }
@@ -39,16 +39,16 @@ struct PerchApp: App {
 }
 
 extension Store {
-    /// Made-up data for --demo and --snapshot. Its buttons change nothing outside the app.
+    /// Made-up data for --demo and --snapshot. Its buttons save and stop nothing. Clicking a row still opens a link.
     static func sample() -> Store {
         let store = Store(live: false)
         let url = URL(string: "https://github.com")!
         store.prs = [
-            PullRequest(id: "1", number: 482, title: "Fix image upload on Safari when the photo is larger than ten megabytes", repo: "web", author: "sam", url: url, headSHA: "", checks: .passed, reason: .reviewRequested),
+            PullRequest(id: "1", number: 482, title: "Fix image upload on Safari when the photo is larger than ten megabytes", repo: "web", author: "sam", url: url, headSHA: "4f1c2ab9", checks: .passed, reason: .reviewRequested),
             PullRequest(id: "2", number: 479, title: "Add yearly billing toggle", repo: "web", author: "me", url: url, headSHA: "", checks: .failed, reason: .checksFailed),
         ]
         store.servers = [
-            Server(id: "1", name: "Web app", ports: [3000], memoryMB: 640, kind: .process(pid: 1)),
+            Server(id: "1", name: "Web app", ports: [3000], memoryMB: 640, kind: .process(pid: 1), webPort: 3000),
             Server(id: "2", name: "API", ports: [4000], kind: .stopped),
             Server(id: "3", name: "mongo-setup", ports: [], kind: .container(id: "x"), crashing: true),
         ]
@@ -64,8 +64,7 @@ extension Store {
         }
         store.loadedPRs = true; store.loadedServers = true
         if CommandLine.arguments.contains("--links") {
-            let brave = Browser.known[0]
-            store.setLinks(.plane, LinkChoice(browser: brave.id, profile: brave.profiles().last?.id))
+            store.setLinks(.plane, LinkChoice(browser: Browser.known[0].id))
         }
         return store
     }
@@ -78,7 +77,8 @@ enum Snapshot {
         let app = NSApplication.shared
         app.setActivationPolicy(.prohibited)
         let store = Store.sample()
-        let host = NSHostingView(rootView: Panel(store: store, scrolls: false, query: query, confirming: confirming, connecting: CommandLine.arguments.contains("--connect"), linking: CommandLine.arguments.contains("--links")))
+        let host = NSHostingView(rootView: Panel(store: store, scrolls: false, query: query, confirming: confirming, connecting: CommandLine.arguments.contains("--connect"), linking: CommandLine.arguments.contains("--links"))
+            .background(dark ? Color(white: 0.13) : .white))
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
         window.contentView = host

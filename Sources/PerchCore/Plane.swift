@@ -26,7 +26,7 @@ public struct Ticket: Decodable, Identifiable, Equatable {
     }
 
     /// Plane sends plain dates such as 2027-01-09, which sort correctly as text.
-    public func isOverdue(on day: Date = .now, calendar: Calendar = .current) -> Bool {
+    public func isOverdue(on day: Date = .now, calendar: Calendar = Calendar(identifier: .gregorian)) -> Bool {
         guard let due else { return false }
         let d = calendar.dateComponents([.year, .month, .day], from: day)
         return due < String(format: "%04d-%02d-%02d", d.year!, d.month!, d.day!)
@@ -75,11 +75,17 @@ public struct Plane {
         return (data, (response as? HTTPURLResponse)?.statusCode ?? 0)
     }
 
+    /// A redirect would carry the key to wherever it points, so none is followed.
+    private final class NoRedirects: NSObject, URLSessionTaskDelegate {
+        func urlSession(_ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+                        newRequest request: URLRequest) async -> URLRequest? { nil }
+    }
+
     /// Ephemeral, so no ticket data or key is cached on disk.
     private static let session: URLSession = {
         let c = URLSessionConfiguration.ephemeral
         c.timeoutIntervalForRequest = 20
-        return URLSession(configuration: c)
+        return URLSession(configuration: c, delegate: NoRedirects(), delegateQueue: nil)
     }()
 
     public func url(_ t: Ticket) -> URL { URL(string: "https://app.plane.so/\(workspace)/browse/\(t.key)/")! }

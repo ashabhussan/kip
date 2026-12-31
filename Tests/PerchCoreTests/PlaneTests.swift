@@ -73,6 +73,23 @@ private func row(_ key: String, _ group: String, _ priority: String, due: String
     #expect(late("2027-01-08") && !late("2027-01-09") && !late(nil))
 }
 
+/// The key must never follow a redirect to another address.
+@Test func redirectsAreNotFollowed() async throws {
+    let port = Int.random(in: 42_000...48_000)
+    let script = "import http.server as h\nclass R(h.BaseHTTPRequestHandler):\n def do_GET(s):\n  s.send_response(302 if s.path=='/a' else 200); s.send_header('Location','/b'); s.end_headers()\n def log_message(s,*a): pass\nh.HTTPServer(('127.0.0.1',\(port)),R).serve_forever()"
+    let p = Process()
+    p.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+    p.arguments = ["-c", script]
+    try p.run()
+    defer { p.terminate() }
+    var status = 0
+    for _ in 0..<50 where status == 0 {
+        try await Task.sleep(for: .milliseconds(100))
+        status = (try? await Plane.network(URLRequest(url: URL(string: "http://127.0.0.1:\(port)/a")!)).1) ?? 0
+    }
+    #expect(status == 302)
+}
+
 /// The real server must recognise our address and header. It costs nothing and needs no account.
 @Test func realPlaneRejectsABadKey() async {
     do { _ = try await Plane(workspace: "x", key: "invalid").myID(); Issue.record("expected an error") }

@@ -1,7 +1,7 @@
 import Foundation
 
 public struct PullRequest: Identifiable, Equatable {
-    public enum Reason: Equatable { case reviewRequested, checksFailed, changesRequested, readyToMerge }
+    public enum Reason: Equatable { case reviewRequested, checksFailed, changesRequested, hasConflicts, readyToMerge }
     public enum Checks: Equatable { case passed, failed, running, none }
 
     public let id: String
@@ -20,12 +20,13 @@ public struct PullRequest: Identifiable, Equatable {
         self.url = url; self.headSHA = headSHA; self.checks = checks; self.reason = reason
     }
 
-    public var isBad: Bool { checks == .failed || reason == .changesRequested }
+    public var isBad: Bool { checks == .failed || reason == .changesRequested || reason == .hasConflicts }
 
     public var detail: String {
         let state: String
         switch reason {
         case .changesRequested: state = "changes requested"
+        case .hasConflicts: state = "approved, but has conflicts"
         case .readyToMerge: state = "approved, ready to merge"
         case .checksFailed: state = "your checks failed"
         case .reviewRequested:
@@ -46,28 +47,51 @@ public enum GitHub {
 
     static let query = """
     query($review: String!, $mine: String!) {
-      review: search(query: $review, type: ISSUE, first: 50) { nodes { ...pr } }
-      mine: search(query: $mine, type: ISSUE, first: 50) { nodes { ...pr } }
+      review: search(query: $review, type: ISSUE, first: 100) { issueCount nodes { ...pr } }
+      mine: search(query: $mine, type: ISSUE, first: 100) { issueCount nodes { ...pr } }
     }
     fragment pr on PullRequest {
-      id number title url isDraft reviewDecision headRefOid
+      id number title url isDraft reviewDecision mergeable headRefOid
       author { login } repository { name }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     }
     """
 
-    public static func fetch(now: Date = .now) async throws -> [PullRequest] {
+    public struct Found: Equatable {
+        public let prs: [PullRequest]
+        /// Set when the list may be incomplete.
+        public let warning: String?
+        public init(prs: [PullRequest], warning: String? = nil) { self.prs = prs; self.warning = warning }
+    }
+
+    public static func fetch(now: Date = .now) async throws -> Found {
         let since = now.addingTimeInterval(-Double(ownPRDays) * 86_400).formatted(.iso8601.year().month().day())
-        let json = try await Shell.run("gh", [
+        let r = try await Shell.output("gh", [
             "api", "graphql", "-f", "query=\(query)",
             "-f", "review=is:open is:pr archived:false draft:false review-requested:@me",
             "-f", "mine=is:open is:pr archived:false draft:false author:@me updated:>=\(since)",
         ])
-        return try parse(Data(json.utf8))
+        // One hidden repository makes gh fail, yet the answer still holds every other pull request.
+        guard let found = try? parse(Data(r.out.utf8)) else {
+            throw r.status == 0 ? ShellError("GitHub sent an answer Perch does not understand") : r.failure("gh")
+        }
+        return found
     }
 
-    /// Approves the exact commit that was on screen. GitHub records the review against that commit.
+    static func parseHead(_ data: Data) throws -> String {
+        struct Reply: Decodable { let data: Body }
+        struct Body: Decodable { let node: PR }
+        struct PR: Decodable { let headRefOid: String }
+        return try JSONDecoder().decode(Reply.self, from: data).data.node.headRefOid
+    }
+
+    /// Approves the exact commit that was on screen, and refuses if the author has pushed since.
     public static func approve(_ pr: PullRequest) async throws {
+        let look = "query($id: ID!) { node(id: $id) { ... on PullRequest { headRefOid } } }"
+        let json = try await Shell.run("gh", ["api", "graphql", "-f", "query=\(look)", "-f", "id=\(pr.id)"])
+        guard try parseHead(Data(json.utf8)) == pr.headSHA else {
+            throw ShellError("Not approved: #\(pr.number) has new commits. Open it to read them first.")
+        }
         let mutation = """
         mutation($id: ID!, $sha: GitObjectID!) {
           addPullRequestReview(input: {pullRequestId: $id, commitOID: $sha, event: APPROVE}) { clientMutationId }
@@ -76,18 +100,24 @@ public enum GitHub {
         _ = try await Shell.run("gh", ["api", "graphql", "-f", "query=\(mutation)", "-f", "id=\(pr.id)", "-f", "sha=\(pr.headSHA)"])
     }
 
-    public static func parse(_ data: Data) throws -> [PullRequest] {
-        let found = try JSONDecoder().decode(Reply.self, from: data).data
-        let review = found.review.nodes.map { $0.model(.reviewRequested) }
-        let mine = found.mine.nodes.compactMap { node in node.ownReason.map { node.model($0) } }
+    public static func parse(_ data: Data) throws -> Found {
+        let reply = try JSONDecoder().decode(Reply.self, from: data)
+        let found = reply.data
+        let review = found.review.nodes.compactMap { $0 }.map { $0.model(.reviewRequested) }
+        let mine = found.mine.nodes.compactMap { $0 }.compactMap { node in node.ownReason.map { node.model($0) } }
         var seen = Set<String>()
-        return (review + mine).filter { seen.insert($0.id).inserted }
+        let missing = [found.review, found.mine].contains { ($0.issueCount ?? 0) > $0.nodes.count }
+        return Found(prs: (review + mine).filter { seen.insert($0.id).inserted },
+                     warning: reply.errors?.first.map { "Some pull requests may be missing: \($0.message)" }
+                        ?? (missing ? "There are more pull requests than Perch can show." : nil))
     }
 
     private struct Reply: Decodable {
         struct Both: Decodable { let review, mine: Page }
-        struct Page: Decodable { let nodes: [Node] }
+        struct Page: Decodable { let nodes: [Node?]; let issueCount: Int? }
+        struct Problem: Decodable { let message: String }
         let data: Both
+        let errors: [Problem]?
     }
 
     private struct Node: Decodable {
@@ -98,7 +128,7 @@ public enum GitHub {
         struct Commit: Decodable { let statusCheckRollup: Rollup? }
         struct Rollup: Decodable { let state: String }
         let id: String, number: Int, title: String, url: URL, headRefOid: String
-        let reviewDecision: String?, author: Author?, repository: Repo, commits: Commits
+        let reviewDecision: String?, mergeable: String?, author: Author?, repository: Repo, commits: Commits
 
         var checks: PullRequest.Checks {
             switch commits.nodes.first?.commit.statusCheckRollup?.state {
@@ -112,6 +142,7 @@ public enum GitHub {
         var ownReason: PullRequest.Reason? {
             if reviewDecision == "CHANGES_REQUESTED" { return .changesRequested }
             if checks == .failed { return .checksFailed }
+            if reviewDecision == "APPROVED" && mergeable == "CONFLICTING" { return .hasConflicts }
             if reviewDecision == "APPROVED" && checks != .running { return .readyToMerge }
             return nil
         }

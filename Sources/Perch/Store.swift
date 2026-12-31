@@ -8,12 +8,15 @@ final class Store: ObservableObject {
     @Published var servers: [Server] = []
     @Published var prError: String?
     @Published var serverError: String?
-    @Published var message: String?
+    @Published private(set) var message: String?
     @Published var tickets: [Ticket] = []
     @Published var ticketError: String?
     @Published var loadedTickets = false
     @Published var states: [String: [TicketState]] = [:]
     @Published var plane: Plane?
+    enum KeyState { case idle, waiting, unreadable }
+    /// Whether the saved Plane key is still being read, or could not be.
+    @Published private(set) var planeKey = KeyState.idle
     @Published var loadedPRs = false
     @Published var loadedServers = false
     @Published var busy: Set<String> = []
@@ -32,26 +35,62 @@ final class Store: ObservableObject {
     private let ignoredKey = "ignored"
     private let linksKey = "links"
     private let live: Bool
+    private let defaults: UserDefaults
+    private let openedKey = "openedCommits"
+    /// The commit each pull request had when you last opened it from Perch.
+    @Published private var opened: [String: Opened] = [:]
+    private struct Opened: Codable { var sha: String, seen: Date }
+    /// GitHub's search can lag behind an approval, so hide what was approved for a few minutes.
+    private var approved: [String: (sha: String, at: Date)] = [:]
+    var now: () -> Date = { .now }
+    /// Goes up with every Plane request. An answer to an older one is dropped.
+    private var planeTurn = 0
+    /// Goes up when you disconnect, so a connection still being saved is dropped.
+    private var disconnects = 0
+    private var savingKey = false
+    private var keychainWork: Task<Void, Never>?
+    var writeKey: @Sendable (Keychain, String) throws -> Void = { try $0.write($1) }
+    private var statesRead: [String: Date] = [:]
+    private var messageTurn = 0
+    private var lastContainers: [Server] = []
+    /// Commands that have not opened their port yet, by saved server.
+    private var starting: [String: Process] = [:]
+    var findProcesses: ([SavedServer]) async throws -> [Server] = { try await Servers.processes(saved: $0) }
+    var findContainers: () async -> [Server]? = { await Servers.containers() }
+    var launch: (SavedServer) throws -> Process = { try Servers.start($0) }
+    /// How often, and how many times, to look for the port of a server that was just started.
+    var startChecks = (count: 40, pause: Duration.milliseconds(750))
+    var openURL: (URL, LinkChoice) -> String? = { Links.open($0, $1) }
+    var fetchPRs: () async throws -> GitHub.Found = { try await GitHub.fetch() }
+    var sendApproval: (PullRequest) async throws -> Void = { try await GitHub.approve($0) }
     private let workspaceKey = "planeWorkspace"
-    private let keychain = Keychain(service: "local.perch.plane")
+    private let keychain: Keychain
     private var planeUser: String?
     private var lastTickets = Date.distantPast
 
-    init(live: Bool = true) {
+    /// `polls` is off in tests, which bring their own settings and keychain item.
+    init(live: Bool = true, polls: Bool = true, defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "local.perch.plane")) {
         self.live = live
+        self.defaults = defaults
+        self.keychain = keychain
         guard live else { return }
-        if let data = UserDefaults.standard.data(forKey: ignoredKey) {
+        if let data = defaults.data(forKey: ignoredKey) {
             ignored = (try? JSONDecoder().decode(IgnoreList.self, from: data)) ?? IgnoreList()
         }
-        if let data = UserDefaults.standard.data(forKey: key) {
+        if let data = defaults.data(forKey: key) {
             saved = (try? JSONDecoder().decode([SavedServer].self, from: data)) ?? []
         }
-        if let data = UserDefaults.standard.data(forKey: linksKey) {
+        if let data = defaults.data(forKey: linksKey) {
             linkChoices = (try? JSONDecoder().decode([String: LinkChoice].self, from: data)) ?? [:]
         }
+        if let data = defaults.data(forKey: openedKey) {
+            opened = (try? JSONDecoder().decode([String: Opened].self, from: data)) ?? [:]
+        }
+        guard polls else { return }
+        // Separate, because macOS may be waiting for you to answer its keychain question.
+        Task { [weak self] in await self?.loadPlane() }
         // Keeps the menu bar count fresh while the panel is closed.
         Task { [weak self] in
-            await self?.loadPlane()
             while let self {
                 async let prs: Void = self.refreshPRs()
                 async let tickets: Void = self.refreshTickets()
@@ -76,143 +115,274 @@ final class Store: ObservableObject {
         guard live, !fetchingPRs else { return }
         fetchingPRs = true
         defer { fetchingPRs = false }
-        do { prs = try await GitHub.fetch(); prError = nil; lastPRs = .now }
-        catch { prError = error.localizedDescription }
+        do {
+            let found = try await fetchPRs()
+            let asked = Set(found.prs.filter { $0.reason == .reviewRequested }.map(\.id))
+            // Once GitHub has caught up, a new request for the same commit is a real one.
+            approved = approved.filter { now().timeIntervalSince($0.value.at) < 600 && (found.warning != nil || asked.contains($0.key)) }
+            prs = found.prs.filter { approved[$0.id]?.sha != $0.headSHA || $0.reason != .reviewRequested }
+            prError = found.warning
+            lastPRs = .now
+            // A draft leaves the list and can come back with new commits, so forget only after a month away.
+            for pr in found.prs { opened[pr.id]?.seen = now() }
+            opened = opened.filter { now().timeIntervalSince($0.value.seen) < 30 * 86_400 }
+            saveOpened()
+        } catch { prError = "GitHub did not answer: \(error.localizedDescription)" }
         loadedPRs = true
     }
 
     /// Reading the keychain can show a macOS prompt, so keep it off the main thread.
-    private func loadPlane() async {
-        guard let workspace = UserDefaults.standard.string(forKey: workspaceKey) else { return }
-        let keychain = keychain
-        guard let secret = await Task.detached(operation: { keychain.read() }).value else { return }
+    func loadPlane() async {
+        guard live, plane == nil, planeKey != .waiting, let workspace = defaults.string(forKey: workspaceKey) else { return }
+        planeKey = .waiting
+        let keychain = keychain, turn = planeTurn
+        let secret = await Task.detached { keychain.read() }.value
+        guard turn == planeTurn, plane == nil else { return }  // You connected or disconnected meanwhile.
+        guard let secret else { planeKey = .unreadable; return }
+        planeKey = .idle
         plane = Plane(workspace: workspace, key: secret)
+        await refreshTickets()
     }
 
     /// Checks the key with Plane first, so a wrong one is never saved.
-    func connect(workspace: String, key: String) async throws {
-        let p = Plane(workspace: workspace, key: key)
+    func connect(_ p: Plane, key: String) async throws {
+        guard live else { throw ShellError("This is the demo, so nothing is saved") }
+        let turn = disconnects
+        func checkWanted() throws { if Task.isCancelled || turn != disconnects { throw CancellationError() } }
         let user = try await p.myID()
         let found = try await p.openTickets(assignee: user)
-        try keychain.write(key.trimmingCharacters(in: .whitespacesAndNewlines))
-        UserDefaults.standard.set(p.workspace, forKey: workspaceKey)
+        try checkWanted()
+        guard !savingKey else { throw ShellError("macOS is still asking about the last key. Answer it, then try again.") }
+        savingKey = true
+        defer { savingKey = false }
+        let write = writeKey, secret = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        let old = try await onKeychain { k in
+            let old = k.read()
+            try write(k, secret)
+            return old
+        }
+        // macOS may have asked for your password meanwhile, and you may have changed your mind.
+        do { try checkWanted() } catch {
+            let keep = turn == disconnects ? old : nil
+            try await onKeychain { k in if let keep { try write(k, keep) } else { try k.delete() } }
+            throw error
+        }
+        planeTurn += 1
+        defaults.set(p.workspace, forKey: workspaceKey)
         plane = p; planeUser = user; tickets = found; ticketError = nil; loadedTickets = true; lastTickets = .now
+        planeKey = .idle; states = [:]; statesRead = [:]
         await loadStates()
     }
 
-    func disconnectPlane() {
-        keychain.delete()
-        UserDefaults.standard.removeObject(forKey: workspaceKey)
-        plane = nil; planeUser = nil; tickets = []; states = [:]; ticketError = nil; loadedTickets = false
+    func disconnectPlane() async {
+        guard live else { return say("This is the demo, so nothing changed") }
+        planeTurn += 1
+        disconnects += 1
+        defaults.removeObject(forKey: workspaceKey)
+        plane = nil; planeUser = nil; tickets = []; states = [:]; statesRead = [:]; ticketError = nil; loadedTickets = false; planeKey = .idle
+        do { try await onKeychain { try $0.delete() }; say("Plane disconnected") }
+        catch { say("The key is still in your keychain. Delete \u{201C}local.perch.plane\u{201D} in Keychain Access.") }
+    }
+
+    /// Runs keychain work off the main thread, since macOS may show a prompt, and one at a time.
+    private func onKeychain<T: Sendable>(_ body: @escaping @Sendable (Keychain) throws -> T) async throws -> T {
+        let keychain = keychain, before = keychainWork
+        let job = Task.detached { await before?.value; return try body(keychain) }
+        keychainWork = Task { _ = await job.result }
+        return try await job.value
     }
 
     func refreshTickets() async {
         guard live, let plane else { return }
         lastTickets = .now
+        planeTurn += 1
+        let turn = planeTurn
         do {
-            if planeUser == nil { planeUser = try await plane.myID() }
-            guard let user = planeUser else { return }
+            let user: String
+            if let known = planeUser { user = known } else { user = try await plane.myID() }
+            guard turn == planeTurn else { return }
+            planeUser = user
             let found = try await plane.openTickets(assignee: user)
-            guard self.plane != nil else { return }  // Disconnected while waiting.
+            guard turn == planeTurn else { return }
             tickets = found
             ticketError = nil
-        } catch { ticketError = error.localizedDescription }
+        } catch {
+            guard turn == planeTurn else { return }
+            ticketError = error.localizedDescription
+        }
         loadedTickets = true
         await loadStates()
     }
 
     private func loadStates() async {
         guard let plane else { return }
-        for project in Set(tickets.map(\.projectID)) where states[project] == nil {
-            if let found = try? await plane.states(project: project) { states[project] = found }
+        for project in Set(tickets.map(\.projectID)) where Date.now.timeIntervalSince(statesRead[project] ?? .distantPast) > 900 {
+            guard let found = try? await plane.states(project: project), self.plane?.workspace == plane.workspace else { continue }
+            states[project] = found
+            statesRead[project] = .now
         }
     }
 
     func move(_ t: Ticket, to s: TicketState) async {
         guard let plane else { return }
-        await work(t.id, done: "\(t.key) moved to \(s.name)") { try await plane.move(t, to: s) }
+        planeTurn += 1  // A list asked for before the move would show the old state.
+        await work(t.id, done: "\(t.key) moved to \(s.name)") {
+            do { try await plane.move(t, to: s) } catch { self.statesRead[t.projectID] = nil; throw error }
+        }
         await refreshTickets()
     }
 
     func refreshServers() async {
         guard live else { return }
-        async let containers = Servers.containers()
+        async let containers = findContainers()
         do {
-            let processes = try await Servers.processes()
-            servers = Servers.merge(running: processes + (await containers), saved: saved)
+            let processes = try await findProcesses(saved)
+            if let now = await containers { lastContainers = now }  // Too slow to answer: keep the last list.
+            servers = Servers.merge(running: processes + lastContainers, saved: saved)
+            for s in servers where s.isOn { starting[s.id] = nil }
             serverError = nil
         } catch { serverError = error.localizedDescription }
         loadedServers = true
     }
 
+    /// True when the author pushed after you opened a pull request you were asked to review.
+    func changedSinceOpened(_ pr: PullRequest) -> Bool {
+        pr.reason == .reviewRequested && opened[pr.id].map { $0.sha != pr.headSHA } ?? false
+    }
+
+    func openPR(_ pr: PullRequest) {
+        opened[pr.id] = Opened(sha: pr.headSHA, seen: now())
+        saveOpened()
+        open(pr.url, .github)
+    }
+
+    private func saveOpened() {
+        if live { defaults.set(try? JSONEncoder().encode(opened), forKey: openedKey) }
+    }
+
     func approve(_ pr: PullRequest) async {
         await work(pr.id, done: "Approved #\(pr.number)") {
-            try await GitHub.approve(pr)
+            try await self.sendApproval(pr)
+            self.approved[pr.id] = (pr.headSHA, self.now())
             self.prs.removeAll { $0.id == pr.id }
         }
         await refreshPRs()
     }
 
     func toggle(_ s: Server) async {
-        await work(s.id, done: "\(s.name) \(s.isOn ? "stopped" : "is starting")") {
-            if s.isOn { try await Servers.stop(s) } else if let saved = s.saved { try Servers.start(saved) }
-            try? await Task.sleep(for: .seconds(1.5))
-        }
-        await refreshServers()
+        if s.isOn { await stop([s]) } else { await start(s) }
     }
 
-    func stopAll() async {
-        let on = shownServers.filter(\.isOn)  // Never stop something you cannot see.
-        await withTaskGroup(of: Void.self) { g in for s in on { g.addTask { await self.toggle(s) } } }
+    /// Stays busy until the port opens, so a slow server is not started twice.
+    private func start(_ s: Server) async {
+        guard let saved = s.saved else { return }
+        await work(s.id, done: "\(s.name) is running") {
+            if let other = s.blockedBy { throw ShellError("Port \(saved.port) is used by \(other)") }
+            if let p = self.starting[s.id], p.isRunning {
+                throw ShellError("\(s.name) is still starting (process \(p.processIdentifier)). See its log.")
+            }
+            let before = Set(self.lastContainers.map(\.id))
+            let process = try self.launch(saved)
+            self.starting[s.id] = process
+            for _ in 0..<self.startChecks.count {
+                try await Task.sleep(for: self.startChecks.pause)
+                await self.refreshServers()
+                self.adopt(self.lastContainers.first { $0.ports.contains(saved.port) && !before.contains($0.id) }, for: saved)
+                if self.servers.contains(where: { $0.id == s.id && $0.isOn }) { return }
+                if !process.isRunning && process.terminationStatus != 0 { throw ShellError("\(s.name) stopped right away. See its log.") }
+            }
+            guard process.isRunning else { throw ShellError("\(s.name) ended without opening port \(saved.port). See its log.") }
+            throw ShellError("\(s.name) has not opened port \(saved.port) yet. See its log.")
+        }
+    }
+
+    /// The port was free before the command ran, so a new container on it belongs to this server.
+    private func adopt(_ box: Server?, for s: SavedServer) {
+        guard let box, let i = saved.firstIndex(where: { $0.id == s.id }), saved[i].container != box.name,
+              servers.contains(where: { $0.id == s.id.uuidString && !$0.isOn }) else { return }
+        saved[i].container = box.name
+        defaults.set(try? JSONEncoder().encode(saved), forKey: key)
+        servers = Servers.merge(running: servers.filter { $0.saved == nil }, saved: saved)
+    }
+
+    /// Stops only the servers it is given, and reports every one that did not stop.
+    func stop(_ list: [Server]) async {
+        let todo = list.filter { $0.isOn && !busy.contains($0.id) }
+        guard !todo.isEmpty else { return }
+        busy.formUnion(todo.map(\.id))
+        var problems: [String] = []
+        if live {
+            await withTaskGroup(of: String?.self) { g in
+                for s in todo {
+                    g.addTask { do { try await Servers.stop(s); return nil } catch { return error.localizedDescription } }
+                }
+                for await p in g { if let p { problems.append(p) } }
+            }
+        }
+        await refreshServers()
+        busy.subtract(todo.map(\.id))
+        say(problems.isEmpty ? (todo.count == 1 ? "\(todo[0].name) stopped" : "\(todo.count) servers stopped") : problems.joined(separator: ". "))
     }
 
     private func work(_ id: String, done: String, _ body: () async throws -> Void) async {
         guard busy.insert(id).inserted else { return }
         defer { busy.remove(id) }
-        undoID = nil
-        do { if live { try await body() }; message = done } catch { message = error.localizedDescription }
+        do { if live { try await body() }; say(done) } catch { say(error.localizedDescription) }
+    }
+
+    /// Shows a line in the footer for a while. Problems can be long, so they stay longer.
+    private func say(_ text: String, undo: String? = nil) {
+        message = text
+        undoID = undo
+        messageTurn += 1
+        let turn = messageTurn
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(text.count > 40 ? 20 : 10))
+            guard let self, self.messageTurn == turn else { return }
+            self.message = nil
+            self.undoID = nil
+        }
     }
 
     func links(_ kind: LinkKind) -> LinkChoice { linkChoices[kind.rawValue] ?? LinkChoice() }
 
     func setLinks(_ kind: LinkKind, _ choice: LinkChoice) {
         linkChoices[kind.rawValue] = choice
-        if live { UserDefaults.standard.set(try? JSONEncoder().encode(linkChoices), forKey: linksKey) }
+        if live { defaults.set(try? JSONEncoder().encode(linkChoices), forKey: linksKey) }
     }
 
     func open(_ url: URL, _ kind: LinkKind) {
-        if let note = Links.open(url, links(kind)) { undoID = nil; message = note }
+        if let note = openURL(url, links(kind)) { say(note) }
     }
 
     func ignore(_ id: String, title: String) {
         ignored.add(id, title: title)
-        undoID = id
-        message = "Ignored"
+        say("Ignored", undo: id)
         saveIgnored()
     }
 
     func unignore(_ id: String) {
         ignored.remove(id)
-        undoID = nil
-        message = "Back on the list"
+        say("Back on the list")
         saveIgnored()
     }
 
     private func saveIgnored() {
-        if live { UserDefaults.standard.set(try? JSONEncoder().encode(ignored), forKey: ignoredKey) }
+        if live { defaults.set(try? JSONEncoder().encode(ignored), forKey: ignoredKey) }
     }
 
     var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }
 
     func setOpensAtLogin(_ on: Bool) {
+        guard live else { return say("This is the demo, so nothing changed") }
         objectWillChange.send()
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             if on && SMAppService.mainApp.status == .requiresApproval {
-                message = "Allow Perch in System Settings to finish"
+                say("Allow Perch in System Settings to finish")
                 SMAppService.openSystemSettingsLoginItems()
-            } else { message = on ? "Perch will open at login" : "Perch will not open at login" }
-        } catch { message = "Could not change login setting: \(error.localizedDescription)" }
+            } else { say(on ? "Perch will open at login" : "Perch will not open at login") }
+        } catch { say("Could not change login setting: \(error.localizedDescription)") }
     }
 
     func save(_ s: SavedServer) {
@@ -223,7 +393,8 @@ final class Store: ObservableObject {
     func forget(_ s: SavedServer) { saved.removeAll { $0.id == s.id }; persist() }
 
     private func persist() {
-        UserDefaults.standard.set(try? JSONEncoder().encode(saved), forKey: key)
+        guard live else { return servers = Servers.merge(running: servers.filter { $0.saved == nil }, saved: saved) }
+        defaults.set(try? JSONEncoder().encode(saved), forKey: key)
         Task { await refreshServers() }
     }
 }

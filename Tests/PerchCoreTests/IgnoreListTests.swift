@@ -20,4 +20,6 @@ import Testing
     #expect(box("a").ignoreID == box("b").ignoreID)
     #expect(app(1).ignoreID == app(2).ignoreID)
     #expect(box("a").ignoreID != app(1).ignoreID)
+    func db(_ port: Int) -> Server { Server(id: "\(port)", name: "postgres", ports: [port], kind: .process(pid: 1)) }
+    #expect(db(5432).ignoreID != db(5433).ignoreID)
 }

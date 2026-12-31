@@ -55,12 +55,14 @@ struct LinksForm: View {
                         Text(standard.isEmpty ? "Default browser" : "Default browser (\(standard))").tag(String?.none)
                         Divider()
                         ForEach(browsers) { Text($0.name).tag(String?.some($0.id)) }
+                        if let id = store.links(kind).browser, !browsers.contains(where: { $0.id == id }) { Text("Removed browser").tag(String?.some(id)) }
                     }
                     if let id = store.links(kind).browser, let list = profiles[id], !list.isEmpty {
                         line("Profile", profile(kind)) {
                             Text("Last used").tag(String?.none)
                             Divider()
                             ForEach(list) { Text($0.name).tag(String?.some($0.id)) }
+                            if let id = store.links(kind).profile, !list.contains(where: { $0.id == id }) { Text("Removed profile").tag(String?.some(id)) }
                         }
                     }
                 }
