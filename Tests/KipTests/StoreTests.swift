@@ -26,7 +26,13 @@ private actor FakePlane {
     let defaults: UserDefaults, keychain: Keychain
     init() { defaults = UserDefaults(suiteName: name)!; keychain = Keychain(service: "local.\(name)") }
     func store(live: Bool = true) -> Store { Store(live: live, polls: false, defaults: defaults, keychain: keychain) }
-    func cleanUp() { defaults.removePersistentDomain(forName: name); try? keychain.delete() }
+    func cleanUp() {
+        defaults.removePersistentDomain(forName: name)
+        try? keychain.delete()
+        // macOS keeps an empty file for the settings, so delete that as well.
+        CFPreferencesAppSynchronize(name as CFString)
+        try? FileManager.default.removeItem(at: .libraryDirectory.appending(path: "Preferences/\(name).plist"))
+    }
 }
 
 private func pr(_ sha: String, _ reason: PullRequest.Reason = .reviewRequested) -> PullRequest {
