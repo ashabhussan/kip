@@ -38,9 +38,11 @@ final class Store: ObservableObject {
     private let defaults: UserDefaults
     private let openedKey = "openedCommits"
     /// The commit each pull request had when you last opened it from Perch.
-    @Published private var opened: [String: String] = [:]
-    /// GitHub's search can lag behind an approval, so remember what was approved.
-    private var approved: [String: String] = [:]
+    @Published private var opened: [String: Opened] = [:]
+    private struct Opened: Codable { var sha: String, seen: Date }
+    /// GitHub's search can lag behind an approval, so hide what was approved for a few minutes.
+    private var approved: [String: (sha: String, at: Date)] = [:]
+    var now: () -> Date = { .now }
     /// Goes up with every Plane request. An answer to an older one is dropped.
     private var planeTurn = 0
     private var statesRead: [String: Date] = [:]
@@ -53,6 +55,7 @@ final class Store: ObservableObject {
     var launch: (SavedServer) throws -> Process = { try Servers.start($0) }
     /// How often, and how many times, to look for the port of a server that was just started.
     var startChecks = (count: 40, pause: Duration.milliseconds(750))
+    var openURL: (URL, LinkChoice) -> String? = { Links.open($0, $1) }
     var fetchPRs: () async throws -> GitHub.Found = { try await GitHub.fetch() }
     var sendApproval: (PullRequest) async throws -> Void = { try await GitHub.approve($0) }
     private let workspaceKey = "planeWorkspace"
@@ -75,7 +78,9 @@ final class Store: ObservableObject {
         if let data = defaults.data(forKey: linksKey) {
             linkChoices = (try? JSONDecoder().decode([String: LinkChoice].self, from: data)) ?? [:]
         }
-        opened = defaults.dictionary(forKey: openedKey) as? [String: String] ?? [:]
+        if let data = defaults.data(forKey: openedKey) {
+            opened = (try? JSONDecoder().decode([String: Opened].self, from: data)) ?? [:]
+        }
         guard polls else { return }
         // Separate, because macOS may be waiting for you to answer its keychain question.
         Task { [weak self] in await self?.loadPlane() }
@@ -107,14 +112,16 @@ final class Store: ObservableObject {
         defer { fetchingPRs = false }
         do {
             let found = try await fetchPRs()
-            prs = found.prs.filter { approved[$0.id] != $0.headSHA || $0.reason != .reviewRequested }
+            let asked = Set(found.prs.filter { $0.reason == .reviewRequested }.map(\.id))
+            // Once GitHub has caught up, a new request for the same commit is a real one.
+            approved = approved.filter { now().timeIntervalSince($0.value.at) < 600 && (found.warning != nil || asked.contains($0.key)) }
+            prs = found.prs.filter { approved[$0.id]?.sha != $0.headSHA || $0.reason != .reviewRequested }
             prError = found.warning
             lastPRs = .now
-            if found.warning == nil {
-                let current = Set(found.prs.map(\.id))
-                opened = opened.filter { current.contains($0.key) }
-                defaults.set(opened, forKey: openedKey)
-            }
+            // A draft leaves the list and can come back with new commits, so forget only after a month away.
+            for pr in found.prs { opened[pr.id]?.seen = now() }
+            opened = opened.filter { now().timeIntervalSince($0.value.seen) < 30 * 86_400 }
+            saveOpened()
         } catch { prError = "GitHub did not answer: \(error.localizedDescription)" }
         loadedPRs = true
     }
@@ -211,18 +218,22 @@ final class Store: ObservableObject {
     }
 
     /// True when the author pushed after you opened the pull request from Perch.
-    func changedSinceOpened(_ pr: PullRequest) -> Bool { opened[pr.id].map { $0 != pr.headSHA } ?? false }
+    func changedSinceOpened(_ pr: PullRequest) -> Bool { opened[pr.id].map { $0.sha != pr.headSHA } ?? false }
 
     func openPR(_ pr: PullRequest) {
-        opened[pr.id] = pr.headSHA
-        if live { defaults.set(opened, forKey: openedKey) }
+        opened[pr.id] = Opened(sha: pr.headSHA, seen: now())
+        saveOpened()
         open(pr.url, .github)
+    }
+
+    private func saveOpened() {
+        if live { defaults.set(try? JSONEncoder().encode(opened), forKey: openedKey) }
     }
 
     func approve(_ pr: PullRequest) async {
         await work(pr.id, done: "Approved #\(pr.number)") {
             try await self.sendApproval(pr)
-            self.approved[pr.id] = pr.headSHA
+            self.approved[pr.id] = (pr.headSHA, self.now())
             self.prs.removeAll { $0.id == pr.id }
         }
         await refreshPRs()
@@ -311,7 +322,7 @@ final class Store: ObservableObject {
     }
 
     func open(_ url: URL, _ kind: LinkKind) {
-        if let note = Links.open(url, links(kind)) { say(note) }
+        if let note = openURL(url, links(kind)) { say(note) }
     }
 
     func ignore(_ id: String, title: String) {

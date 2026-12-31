@@ -161,3 +161,45 @@ private func command(_ line: String) throws -> Process {
     await store.toggle(try #require(store.servers.first))
     #expect(runs.count == 2)
 }
+
+@MainActor @Test func aSecondRequestForAnApprovedCommitShows() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var listed = [pr("one")], time = Date.now
+    store.now = { time }
+    store.fetchPRs = { GitHub.Found(prs: listed) }
+    store.sendApproval = { _ in }
+    await store.refreshPRs()
+    await store.approve(try #require(store.prs.first))
+    #expect(store.prs.isEmpty)
+    listed = []
+    await store.refreshPRs()
+    listed = [pr("one")]
+    await store.refreshPRs()
+    #expect(store.prs.count == 1)
+
+    // Asked again before Perch looked: it comes back after ten minutes.
+    await store.approve(try #require(store.prs.first))
+    #expect(store.prs.isEmpty)
+    time += 601
+    await store.refreshPRs()
+    #expect(store.prs.count == 1)
+}
+
+@MainActor @Test func aDraftComingBackWithNewCommitsWarns() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var listed = [pr("one")], time = Date.now
+    store.now = { time }
+    store.openURL = { _, _ in nil }
+    store.fetchPRs = { GitHub.Found(prs: listed) }
+    await store.refreshPRs()
+    store.openPR(pr("one"))
+    listed = []
+    await store.refreshPRs()
+    #expect(store.changedSinceOpened(pr("two")) && !store.changedSinceOpened(pr("one")))
+    #expect(kit.store().changedSinceOpened(pr("two")))  // Also after a restart.
+    time += 31 * 86_400
+    await store.refreshPRs()
+    #expect(!store.changedSinceOpened(pr("two")))
+}
