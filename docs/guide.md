@@ -8,6 +8,7 @@ Click a row to open it. Point at it to see its buttons.
 - [Hiding things](#hiding-things)
 - [Choosing a browser](#choosing-a-browser)
 - [Updating and uninstalling](#updating-and-uninstalling)
+- [Checking your download](#checking-your-download)
 - [Problems](#problems)
 
 ## Pull requests
@@ -55,6 +56,16 @@ Press the crossed-out eye to ignore a row. To bring it back, use **Settings > Ig
 **To update,** quit Kip and replace it in Applications with the [latest version](https://github.com/ashabhussan/kip/releases/latest). You may need to press **Open Anyway** again. Kip does not check for updates by itself.
 
 **To uninstall,** first turn off **Settings > Open at login** and disconnect Plane. Then quit Kip and delete it.
+
+## Checking your download
+
+GitHub builds every release from the public code and signs a record of it. To check that your file is the one it built:
+
+```sh
+gh attestation verify ~/Downloads/Kip-0.1.0.dmg --repo ashabhussan/kip
+```
+
+If the file was changed, this fails.
 
 ## Problems
 

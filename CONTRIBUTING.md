@@ -37,4 +37,4 @@ git tag v0.2.0
 git push origin v0.2.0
 ```
 
-GitHub then tests, builds and publishes it. A tag such as `v0.2.0-beta.1` makes a pre-release.
+GitHub then tests, builds, signs a build record and publishes it. A tag such as `v0.2.0-beta.1` makes a pre-release.
