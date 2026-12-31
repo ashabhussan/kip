@@ -46,6 +46,8 @@ final class Store: ObservableObject {
     private var statesRead: [String: Date] = [:]
     private var messageTurn = 0
     private var lastContainers: [Server] = []
+    /// Commands that have not opened their port yet, by saved server.
+    private var starting: [String: Process] = [:]
     var findProcesses: ([SavedServer]) async throws -> [Server] = { try await Servers.processes(saved: $0) }
     var findContainers: () async -> [Server]? = { await Servers.containers() }
     var launch: (SavedServer) throws -> Process = { try Servers.start($0) }
@@ -202,6 +204,7 @@ final class Store: ObservableObject {
             let processes = try await findProcesses(saved)
             if let now = await containers { lastContainers = now }  // Too slow to answer: keep the last list.
             servers = Servers.merge(running: processes + lastContainers, saved: saved)
+            for s in servers where s.isOn { starting[s.id] = nil }
             serverError = nil
         } catch { serverError = error.localizedDescription }
         loadedServers = true
@@ -234,8 +237,12 @@ final class Store: ObservableObject {
         guard let saved = s.saved else { return }
         await work(s.id, done: "\(s.name) is running") {
             if let other = s.blockedBy { throw ShellError("Port \(saved.port) is used by \(other)") }
+            if let p = self.starting[s.id], p.isRunning {
+                throw ShellError("\(s.name) is still starting (process \(p.processIdentifier)). See its log.")
+            }
             let before = Set(self.lastContainers.map(\.id))
             let process = try self.launch(saved)
+            self.starting[s.id] = process
             for _ in 0..<self.startChecks.count {
                 try await Task.sleep(for: self.startChecks.pause)
                 await self.refreshServers()
@@ -243,6 +250,7 @@ final class Store: ObservableObject {
                 if self.servers.contains(where: { $0.id == s.id && $0.isOn }) { return }
                 if !process.isRunning && process.terminationStatus != 0 { throw ShellError("\(s.name) stopped right away. See its log.") }
             }
+            guard process.isRunning else { throw ShellError("\(s.name) ended without opening port \(saved.port). See its log.") }
             throw ShellError("\(s.name) has not opened port \(saved.port) yet. See its log.")
         }
     }

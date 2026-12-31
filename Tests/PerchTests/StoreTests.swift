@@ -137,3 +137,27 @@ private func command(_ line: String) throws -> Process {
     #expect(store.message == "DB is running")
     #expect(kit.store().saved.first?.container == "shop-db")
 }
+
+@MainActor @Test func aSlowServerIsNotStartedTwice() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var runs: [Process] = [], up: [Server] = []
+    defer { runs.forEach { $0.terminate() } }
+    store.findProcesses = { _ in up }
+    store.findContainers = { [] }
+    store.startChecks = (2, .milliseconds(5))
+    store.launch = { _ in runs.append(try command("exec sleep 30")); return runs.last! }
+    await add(SavedServer(name: "Web", folder: "/h/web", command: "x", port: 3000), to: store)
+    await store.toggle(try #require(store.servers.first))
+    await store.toggle(try #require(store.servers.first))
+    #expect(runs.count == 1)
+    #expect(store.message?.contains("still starting") == true)
+
+    // Once it was up and then stopped, it can be started again even if its launcher lingers.
+    up = [Server(id: "pid-1", name: "web", ports: [3000], kind: .process(pid: 1))]
+    await store.refreshServers()
+    up = []
+    await store.refreshServers()
+    await store.toggle(try #require(store.servers.first))
+    #expect(runs.count == 2)
+}
