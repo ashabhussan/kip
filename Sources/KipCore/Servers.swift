@@ -166,7 +166,7 @@ public enum Servers {
             return isInside(folder, s.folder) && (!isInside(NSHomeDirectory(), s.folder) || isInside(s.folder, folder))
         }
         // A container started without Compose has no folder. Believe it only if the command uses Docker,
-        // or if Perch saw the command start it, above.
+        // or if Kip saw the command start it, above.
         return r.isContainer ? s.command.contains("docker") : true
     }
 
@@ -277,7 +277,7 @@ public enum Servers {
             // The list can be a few seconds old, and macOS reuses process ids. Only signal a process
             // that still listens on the port we showed.
             guard let l = try await listeners().first(where: { $0.pid == pid }), !Set(l.ports).isDisjoint(with: server.ports) else { return }
-            guard !isForwarder(l.command) else { throw ShellError("\(l.command) serves other programs too, so Perch will not stop it") }
+            guard !isForwarder(l.command) else { throw ShellError("\(l.command) serves other programs too, so Kip will not stop it") }
             let info = try await processTable()
             if let parent = info[pid]?.parent, parent > 1, let row = info[parent], isWatcher(row.args),
                info.values.filter({ $0.parent == parent }).count == 1 { kill(parent, SIGTERM) }
@@ -298,11 +298,11 @@ public enum Servers {
     }
 
     public static func logFile(_ s: SavedServer) -> URL {
-        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Perch/\(s.id.uuidString).log")
+        FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Logs/Kip/\(s.id.uuidString).log")
     }
 
     /// Runs the command you saved in your own login shell, so nvm and pnpm work as in Terminal.
-    /// The server keeps running if Perch quits.
+    /// The server keeps running if Kip quits.
     @discardableResult
     public static func start(_ s: SavedServer) throws -> Process {
         let folder = NSString(string: s.folder).expandingTildeInPath

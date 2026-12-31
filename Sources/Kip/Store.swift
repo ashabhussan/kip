@@ -1,5 +1,5 @@
 import AppKit
-import PerchCore
+import KipCore
 import ServiceManagement
 
 @MainActor
@@ -37,7 +37,7 @@ final class Store: ObservableObject {
     private let live: Bool
     private let defaults: UserDefaults
     private let openedKey = "openedCommits"
-    /// The commit each pull request had when you last opened it from Perch.
+    /// The commit each pull request had when you last opened it from Kip.
     @Published private var opened: [String: Opened] = [:]
     private struct Opened: Codable { var sha: String, seen: Date }
     /// GitHub's search can lag behind an approval, so hide what was approved for a few minutes.
@@ -49,6 +49,7 @@ final class Store: ObservableObject {
     private var disconnects = 0
     private var savingKey = false
     private var keychainWork: Task<Void, Never>?
+    var readKey: @Sendable (Keychain) throws -> String? = { try $0.find() }
     var writeKey: @Sendable (Keychain, String) throws -> Void = { try $0.write($1) }
     private var statesRead: [String: Date] = [:]
     private var messageTurn = 0
@@ -65,15 +66,20 @@ final class Store: ObservableObject {
     var sendApproval: (PullRequest) async throws -> Void = { try await GitHub.approve($0) }
     private let workspaceKey = "planeWorkspace"
     private let keychain: Keychain
+    private let older: Older?
+    /// Where the app kept its settings and Plane key when it was called Perch.
+    struct Older { var domain = "local.perch.app", keychain = Keychain(service: "local.perch.plane") }
     private var planeUser: String?
     private var lastTickets = Date.distantPast
 
     /// `polls` is off in tests, which bring their own settings and keychain item.
-    init(live: Bool = true, polls: Bool = true, defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "local.perch.plane")) {
+    init(live: Bool = true, polls: Bool = true, defaults: UserDefaults = .standard, keychain: Keychain = Keychain(service: "io.github.ashabhussan.kip.plane"), older: Older? = nil) {
         self.live = live
         self.defaults = defaults
         self.keychain = keychain
+        self.older = older
         guard live else { return }
+        if let older { moveSettings(from: older.domain) }
         if let data = defaults.data(forKey: ignoredKey) {
             ignored = (try? JSONDecoder().decode(IgnoreList.self, from: data)) ?? IgnoreList()
         }
@@ -97,6 +103,15 @@ final class Store: ObservableObject {
                 _ = await (prs, tickets)
                 try? await Task.sleep(for: .seconds(180))
             }
+        }
+    }
+
+    private func moveSettings(from domain: String) {
+        guard !defaults.bool(forKey: "movedSettings") else { return }
+        defaults.set(true, forKey: "movedSettings")
+        let old = defaults.persistentDomain(forName: domain) ?? [:]
+        for k in [key, ignoredKey, linksKey, openedKey, workspaceKey] where defaults.object(forKey: k) == nil {
+            if let value = old[k] { defaults.set(value, forKey: k) }
         }
     }
 
@@ -127,6 +142,7 @@ final class Store: ObservableObject {
             for pr in found.prs { opened[pr.id]?.seen = now() }
             opened = opened.filter { now().timeIntervalSince($0.value.seen) < 30 * 86_400 }
             saveOpened()
+        } catch let e as GitHub.SetupNeeded { prError = e.localizedDescription
         } catch { prError = "GitHub did not answer: \(error.localizedDescription)" }
         loadedPRs = true
     }
@@ -135,8 +151,15 @@ final class Store: ObservableObject {
     func loadPlane() async {
         guard live, plane == nil, planeKey != .waiting, let workspace = defaults.string(forKey: workspaceKey) else { return }
         planeKey = .waiting
-        let keychain = keychain, turn = planeTurn
-        let secret = await Task.detached { keychain.read() }.value
+        let turn = planeTurn, older = older?.keychain, read = readKey
+        let secret = try? await onKeychain { k -> String? in
+            // Only a missing key means it was never moved. A refused one must not be replaced by the older one.
+            if let now = try read(k) { return now }
+            guard let older, let old = try read(older) else { return nil }
+            try k.write(old)
+            try? older.delete()
+            return old
+        }
         guard turn == planeTurn, plane == nil else { return }  // You connected or disconnected meanwhile.
         guard let secret else { planeKey = .unreadable; return }
         planeKey = .idle
@@ -171,7 +194,14 @@ final class Store: ObservableObject {
         defaults.set(p.workspace, forKey: workspaceKey)
         plane = p; planeUser = user; tickets = found; ticketError = nil; loadedTickets = true; lastTickets = .now
         planeKey = .idle; states = [:]; statesRead = [:]
+        if let older = older?.keychain {
+            do { try await onKeychain { _ in try older.delete() } } catch { say(Self.stillThere([older.service])) }
+        }
         await loadStates()
+    }
+
+    private static func stillThere(_ names: [String]) -> String {
+        "A Plane key is still in your keychain. Delete \u{201C}\(names.joined(separator: "\u{201D} and \u{201C}"))\u{201D} in Keychain Access."
     }
 
     func disconnectPlane() async {
@@ -180,8 +210,11 @@ final class Store: ObservableObject {
         disconnects += 1
         defaults.removeObject(forKey: workspaceKey)
         plane = nil; planeUser = nil; tickets = []; states = [:]; statesRead = [:]; ticketError = nil; loadedTickets = false; planeKey = .idle
-        do { try await onKeychain { try $0.delete() }; say("Plane disconnected") }
-        catch { say("The key is still in your keychain. Delete \u{201C}local.perch.plane\u{201D} in Keychain Access.") }
+        let older = older?.keychain
+        let left = try? await onKeychain { k in
+            [k, older].compactMap { $0 }.filter { do { try $0.delete(); return false } catch { return true } }.map(\.service)
+        }
+        say(left == [] ? "Plane disconnected" : Self.stillThere(left ?? []))
     }
 
     /// Runs keychain work off the main thread, since macOS may show a prompt, and one at a time.
@@ -379,9 +412,9 @@ final class Store: ObservableObject {
         do {
             if on { try SMAppService.mainApp.register() } else { try SMAppService.mainApp.unregister() }
             if on && SMAppService.mainApp.status == .requiresApproval {
-                say("Allow Perch in System Settings to finish")
+                say("Allow Kip in System Settings to finish")
                 SMAppService.openSystemSettingsLoginItems()
-            } else { say(on ? "Perch will open at login" : "Perch will not open at login") }
+            } else { say(on ? "Kip will open at login" : "Kip will not open at login") }
         } catch { say("Could not change login setting: \(error.localizedDescription)") }
     }
 

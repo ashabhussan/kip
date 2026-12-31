@@ -3,18 +3,23 @@ import Security
 
 /// Keeps one secret per service in the login keychain.
 public struct Keychain: Sendable {
-    let service: String
+    public let service: String
     public init(service: String) { self.service = service }
 
     private var item: [CFString: Any] {
         [kSecClass: kSecClassGenericPassword, kSecAttrService: service, kSecAttrAccount: "api-key"]
     }
 
-    public func read() -> String? {
+    public func read() -> String? { try? find() }
+
+    /// Nil when nothing is saved. Throws when macOS will not hand it over.
+    public func find() throws -> String? {
         var out: CFTypeRef?
         let ask = item.merging([kSecReturnData: true]) { a, _ in a }
-        guard SecItemCopyMatching(ask as CFDictionary, &out) == errSecSuccess, let data = out as? Data else { return nil }
-        return String(decoding: data, as: UTF8.self)
+        let status = SecItemCopyMatching(ask as CFDictionary, &out)
+        if status == errSecItemNotFound { return nil }
+        try check(status, "Could not read the key")
+        return (out as? Data).map { String(decoding: $0, as: UTF8.self) }
     }
 
     /// Updates in place, so a failure never loses the secret already saved.

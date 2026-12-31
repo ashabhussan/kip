@@ -2,9 +2,9 @@
 # Creates a signing certificate that exists only on this Mac, in your login keychain.
 # Optional. It gives every build the same signing identity. It does not stop macOS asking about the saved
 # Plane token after a rebuild: the keychain also checks the exact build.
-# To undo: delete "Perch Local Signing" in Keychain Access.
+# To undo: delete "Kip Local Signing" in Keychain Access.
 set -e
-NAME="Perch Local Signing"
+NAME="Kip Local Signing"
 if security find-identity -p codesigning | grep -q "\"$NAME\""; then echo "Already set up."; exit 0; fi
 KEYCHAIN=$(security login-keychain | sed 's/^ *"//;s/"$//')
 umask 077

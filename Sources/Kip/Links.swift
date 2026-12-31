@@ -1,5 +1,5 @@
 import AppKit
-import PerchCore
+import KipCore
 import SwiftUI
 
 @MainActor

@@ -1,7 +1,7 @@
 import Foundation
 import Testing
-@testable import Perch
-@testable import PerchCore
+@testable import Kip
+@testable import KipCore
 
 /// Answers Plane requests, and can hold one back to imitate a slow network.
 private actor FakePlane {
@@ -22,7 +22,7 @@ private actor FakePlane {
 }
 
 @MainActor private struct Kit {
-    let name = "perch.test.\(UUID().uuidString)"
+    let name = "kip.test.\(UUID().uuidString)"
     let defaults: UserDefaults, keychain: Keychain
     init() { defaults = UserDefaults(suiteName: name)!; keychain = Keychain(service: "local.\(name)") }
     func store(live: Bool = true) -> Store { Store(live: live, polls: false, defaults: defaults, keychain: keychain) }
@@ -178,7 +178,7 @@ private func command(_ line: String) throws -> Process {
     await store.refreshPRs()
     #expect(store.prs.count == 1)
 
-    // Asked again before Perch looked: it comes back after ten minutes.
+    // Asked again before Kip looked: it comes back after ten minutes.
     await store.approve(try #require(store.prs.first))
     #expect(store.prs.isEmpty)
     time += 601
@@ -247,4 +247,49 @@ private final class Prompt: @unchecked Sendable {
     #expect(store.plane?.workspace == (disconnect ? nil : "acme"))
     #expect(kit.keychain.read() == (disconnect ? nil : "old"))
     #expect(kit.defaults.string(forKey: "planeWorkspace") == (disconnect ? nil : "acme"))
+}
+
+@MainActor @Test func settingsAndKeyMoveFromPerchOnce() async throws {
+    let old = Kit(), kit = Kit()
+    defer { old.cleanUp(); kit.cleanUp() }
+    old.defaults.set("acme", forKey: "planeWorkspace")
+    old.store().ignore("pr:1", title: "One")
+    try old.keychain.write("secret")
+    func open() -> Store {
+        Store(polls: false, defaults: kit.defaults, keychain: kit.keychain, older: .init(domain: old.name, keychain: old.keychain))
+    }
+    let store = open()
+    #expect(store.ignored.contains("pr:1"))
+    await store.loadPlane()
+    #expect(store.plane?.workspace == "acme")
+    #expect(kit.keychain.read() == "secret" && old.keychain.read() == nil)
+
+    // Disconnecting sticks: the old settings are not copied again.
+    await store.disconnectPlane()
+    #expect(open().plane == nil && kit.defaults.string(forKey: "planeWorkspace") == nil)
+}
+
+@MainActor @Test func aRefusedKeyIsNotReplacedByTheOlderOne() async throws {
+    let old = Kit(), kit = Kit()
+    defer { old.cleanUp(); kit.cleanUp() }
+    try old.keychain.write("old")
+    try kit.keychain.write("new")
+    kit.defaults.set("acme", forKey: "planeWorkspace")
+    let store = Store(polls: false, defaults: kit.defaults, keychain: kit.keychain, older: .init(domain: old.name, keychain: old.keychain))
+    let mine = kit.keychain.service
+    store.readKey = { if $0.service == mine { throw ShellError("refused") }; return try $0.find() }
+    await store.loadPlane()
+    #expect(store.planeKey == .unreadable && store.plane == nil)
+    #expect(kit.keychain.read() == "new")
+}
+
+@MainActor @Test(arguments: [true, false]) func noOlderKeyIsLeftBehind(connect: Bool) async throws {
+    let old = Kit(), kit = Kit()
+    defer { old.cleanUp(); kit.cleanUp() }
+    try old.keychain.write("old")
+    let fake = FakePlane()
+    let store = Store(polls: false, defaults: kit.defaults, keychain: kit.keychain, older: .init(domain: old.name, keychain: old.keychain))
+    if connect { try await store.connect(Plane(workspace: "acme", key: "new") { await fake.answer($0) }, key: "new") } else { await store.disconnectPlane() }
+    #expect(old.keychain.read() == nil)
+    #expect(kit.keychain.read() == (connect ? "new" : nil))
 }

@@ -64,7 +64,21 @@ public enum GitHub {
         public init(prs: [PullRequest], warning: String? = nil) { self.prs = prs; self.warning = warning }
     }
 
+    /// What to do before GitHub can be used at all.
+    public struct SetupNeeded: LocalizedError { public let errorDescription: String? }
+
+    static func setup(for problem: String) -> SetupNeeded? {
+        if problem == "gh is not installed" {
+            return SetupNeeded(errorDescription: "Install the GitHub CLI from cli.github.com, then run \u{201C}gh auth login\u{201D} in Terminal.")
+        }
+        return problem.contains("gh auth login") ? SetupNeeded(errorDescription: "Sign in to GitHub: run \u{201C}gh auth login\u{201D} in Terminal.") : nil
+    }
+
     public static func fetch(now: Date = .now) async throws -> Found {
+        do { return try await search(now: now) } catch { throw setup(for: error.localizedDescription) ?? error }
+    }
+
+    private static func search(now: Date) async throws -> Found {
         let since = now.addingTimeInterval(-Double(ownPRDays) * 86_400).formatted(.iso8601.year().month().day())
         let r = try await Shell.output("gh", [
             "api", "graphql", "-f", "query=\(query)",
@@ -73,7 +87,7 @@ public enum GitHub {
         ])
         // One hidden repository makes gh fail, yet the answer still holds every other pull request.
         guard let found = try? parse(Data(r.out.utf8)) else {
-            throw r.status == 0 ? ShellError("GitHub sent an answer Perch does not understand") : r.failure("gh")
+            throw r.status == 0 ? ShellError("GitHub sent an answer Kip does not understand") : r.failure("gh")
         }
         return found
     }
@@ -109,7 +123,7 @@ public enum GitHub {
         let missing = [found.review, found.mine].contains { ($0.issueCount ?? 0) > $0.nodes.count }
         return Found(prs: (review + mine).filter { seen.insert($0.id).inserted },
                      warning: reply.errors?.first.map { "Some pull requests may be missing: \($0.message)" }
-                        ?? (missing ? "There are more pull requests than Perch can show." : nil))
+                        ?? (missing ? "There are more pull requests than Kip can show." : nil))
     }
 
     private struct Reply: Decodable {
