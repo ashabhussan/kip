@@ -46,9 +46,9 @@ Kip finds Node, Bun, Python, Ruby and similar servers in your home folder, plus 
 
 ## When Kip checks
 
-- **When you open it,** unless it checked within the last minute.
+- **When you open it,** unless it checked within the last minute. While it stays open, it checks every 3 minutes.
 - **When you press the sync button** or ⌘R.
-- **In the background,** every 3 minutes, to keep the number in the menu bar fresh. Change the time in **Settings > Check every**.
+- **In the background,** every 3 minutes, to keep the number in the menu bar fresh. Change the time in **Settings > Check every**. If GitHub does not answer, Kip tries again after a minute.
 
 Turn off **Settings > Show number in the menu bar** and Kip checks nothing while its panel is closed.
 

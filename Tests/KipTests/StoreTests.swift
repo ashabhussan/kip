@@ -363,3 +363,55 @@ private final class Prompt: @unchecked Sendable {
     store.setShowsNumber(false)
     #expect(store.timer == nil && !kit.store().showsNumber)
 }
+
+@MainActor @Test func movingTheClockBackDoesNotStopChecks() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var time = Date.now, asked = 0
+    store.now = { time }
+    store.fetchPRs = { asked += 1; return GitHub.Found(prs: []) }
+    await store.checkIfOld()
+    time -= 3600
+    await store.refreshPRs()
+    #expect(asked == 2)
+    time -= 3600
+    await store.checkIfOld()
+    #expect(asked == 3)
+}
+
+@MainActor @Test func anOpenPanelKeepsChecking() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var time = Date.now, asked = 0
+    store.now = { time }
+    store.tick = .milliseconds(5)
+    store.findProcesses = { _ in [] }
+    store.findContainers = { [] }
+    store.fetchPRs = { asked += 1; return GitHub.Found(prs: []) }
+    let panel = Task { await store.watch() }
+    defer { panel.cancel() }
+    func wait(for count: Int) async throws {
+        for _ in 0..<400 where asked < count { try await Task.sleep(for: .milliseconds(5)) }
+    }
+    try await wait(for: 1)
+    time += 100
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(asked == 1)
+    time += 100
+    try await wait(for: 2)
+    try await Task.sleep(for: .milliseconds(100))
+    #expect(asked == 2)
+}
+
+@MainActor @Test func aFailedCheckIsTriedAgainSoon() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var works = false
+    store.fetchPRs = { if !works { throw ShellError("offline") }; return GitHub.Found(prs: []) }
+    store.setMinutes(60)
+    await store.refreshPRs()
+    #expect(store.nextCheck == .seconds(60))
+    works = true
+    await store.refreshPRs()
+    #expect(store.nextCheck == .seconds(3600))
+}

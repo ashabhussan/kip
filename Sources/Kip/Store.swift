@@ -41,6 +41,9 @@ final class Store: ObservableObject {
     /// When Kip last asked, even if there was no answer.
     private var lastPRs = Date.distantPast
     private var prCheck: Task<Void, Never>?
+    private var gitHubFailed = false
+    /// How often an open panel looks for servers.
+    var tick = Duration.seconds(5)
     private let key = "savedServers"
     private let ignoredKey = "ignored"
     private let linksKey = "links"
@@ -128,15 +131,18 @@ final class Store: ObservableObject {
         timer?.cancel()
         timer = nil
         guard live, polls, showsNumber else { return }
-        let wait = Duration.seconds(minutes * 60)
         timer = Task { [weak self] in
             while !Task.isCancelled {
                 // Its own task, so changing the setting does not cut a check short.
                 await Task { [weak self] in await self?.checkIfOld() }.value
+                guard let wait = self?.nextCheck else { return }
                 try? await Task.sleep(for: wait)
             }
         }
     }
+
+    /// Sooner after a failed check, which is likely just after your Mac wakes, before it is online.
+    var nextCheck: Duration { .seconds(gitHubFailed ? 60 : minutes * 60) }
 
     private func moveSettings(from domain: String) {
         guard !defaults.bool(forKey: "movedSettings") else { return }
@@ -147,10 +153,10 @@ final class Store: ObservableObject {
         }
     }
 
-    /// Asks GitHub and Plane, unless Kip did so within the last minute.
-    func checkIfOld() async {
-        async let prs: Void = refreshPRs(ifOlderThan: 60)
-        async let tickets: Void = refreshTickets(ifOlderThan: 60)
+    /// Asks GitHub and Plane, unless Kip did so within the last minute, or the time you give.
+    func checkIfOld(_ age: TimeInterval = 60) async {
+        async let prs: Void = refreshPRs(ifOlderThan: age)
+        async let tickets: Void = refreshTickets(ifOlderThan: age)
         _ = await (prs, tickets)
     }
 
@@ -172,18 +178,25 @@ final class Store: ObservableObject {
         return "Check now. Updated " + (age < 60 ? "just now" : updated.formatted(.relative(presentation: .numeric, unitsStyle: .wide)))
     }
 
+    /// No age means always check. A time in the future means the Mac's clock was moved back, so it counts as old.
+    private func isOld(_ last: Date, _ age: TimeInterval) -> Bool {
+        age <= 0 || !(0..<age).contains(now().timeIntervalSince(last))
+    }
+
     /// Runs for as long as the panel is open.
     func watch() async {
         guard live else { return }
-        Task { await checkIfOld() }  // Its own task, so closing the panel does not cut it short.
+        var age: TimeInterval = 60
         while !Task.isCancelled {
+            Task { [age] in await checkIfOld(age) }  // Its own task, so closing the panel does not cut it short.
+            age = 180  // While the panel stays open, every 3 minutes is enough.
             await refreshServers()
-            try? await Task.sleep(for: .seconds(5))
+            try? await Task.sleep(for: tick)
         }
     }
 
     func refreshPRs(ifOlderThan age: TimeInterval = 0) async {
-        guard live, now().timeIntervalSince(lastPRs) >= age else { return }
+        guard live, isOld(lastPRs, age) else { return }
         if let prCheck { return await prCheck.value }  // Already asking, so wait for that answer.
         let check = Task { await askGitHub() }
         prCheck = check
@@ -193,8 +206,10 @@ final class Store: ObservableObject {
 
     private func askGitHub() async {
         lastPRs = now()
+        gitHubFailed = true
         do {
             let found = try await fetchPRs()
+            gitHubFailed = false
             let asked = Set(found.prs.filter { $0.reason == .reviewRequested }.map(\.id))
             // Once GitHub has caught up, a new request for the same commit is a real one.
             approved = approved.filter { now().timeIntervalSince($0.value.at) < 600 && (found.warning != nil || asked.contains($0.key)) }
@@ -289,7 +304,7 @@ final class Store: ObservableObject {
     }
 
     func refreshTickets(ifOlderThan age: TimeInterval = 0) async {
-        guard live, let plane, now().timeIntervalSince(lastTickets) >= age else { return }
+        guard live, let plane, isOld(lastTickets, age) else { return }
         lastTickets = now()
         planeTurn += 1
         let turn = planeTurn
