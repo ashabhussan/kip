@@ -1,0 +1,70 @@
+import AppKit
+import PerchCore
+import SwiftUI
+
+@main
+enum Main {
+    @MainActor static func main() {
+        let args = CommandLine.arguments
+        if let i = args.firstIndex(of: "--snapshot"), args.count > i + 1 {
+            func value(_ flag: String) -> String? { args.firstIndex(of: flag).flatMap { args.count > $0 + 1 ? args[$0 + 1] : nil } }
+            Snapshot.write(to: args[i + 1], dark: args.contains("--dark"), query: value("--query") ?? "",
+                           confirming: value("--confirming"), after: value("--after").flatMap(Double.init) ?? 0.3)
+        } else if args.contains("--status") {
+            Task { await status(); exit(0) }
+            dispatchMain()
+        } else { PerchApp.main() }
+    }
+
+    /// Prints what the panel would show.
+    static func status() async {
+        do { for p in try await GitHub.fetch() { print("PR      ", p.title, "|", p.detail) } }
+        catch { print("GitHub failed:", error.localizedDescription) }
+        do { for s in try await Servers.processes() + Servers.containers() { print("Server  ", s.name, "|", s.detail) } }
+        catch { print("Servers failed:", error.localizedDescription) }
+    }
+}
+
+struct PerchApp: App {
+    @StateObject private var store = Store()
+    var body: some Scene {
+        MenuBarExtra {
+            Panel(store: store)
+        } label: {
+            Image(systemName: "bird.fill")
+            if !store.prs.isEmpty { Text("\(store.prs.count)") }
+        }
+        .menuBarExtraStyle(.window)
+    }
+}
+
+/// Draws the panel with sample data into a PNG, to check the design without opening the app.
+@MainActor
+enum Snapshot {
+    static func write(to path: String, dark: Bool, query: String, confirming: String?, after: Double) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let store = Store(live: false)
+        let url = URL(string: "https://github.com")!
+        store.prs = [
+            PullRequest(id: "1", number: 482, title: "Fix image upload on Safari", repo: "web", author: "sam", url: url, headSHA: "", checks: .passed, reason: .reviewRequested),
+            PullRequest(id: "2", number: 479, title: "Add yearly billing toggle", repo: "web", author: "me", url: url, headSHA: "", checks: .failed, reason: .checksFailed),
+        ]
+        store.servers = [
+            Server(id: "1", name: "Web app", ports: [3000], memoryMB: 640, kind: .process(pid: 1)),
+            Server(id: "2", name: "API", ports: [4000], kind: .stopped),
+            Server(id: "3", name: "mongo-setup", ports: [], kind: .container(id: "x"), crashing: true),
+        ]
+        store.loadedPRs = true; store.loadedServers = true
+        let host = NSHostingView(rootView: Panel(store: store, scrolls: false, query: query, confirming: confirming))
+        let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
+        window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        window.contentView = host
+        window.setContentSize(host.fittingSize)
+        host.layoutSubtreeIfNeeded()
+        RunLoop.main.run(until: .now + after)
+        guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { exit(1) }
+        host.cacheDisplay(in: host.bounds, to: rep)
+        do { try rep.representation(using: .png, properties: [:])!.write(to: URL(fileURLWithPath: path)) } catch { print(error); exit(1) }
+    }
+}
