@@ -15,6 +15,10 @@ Look for the bird in the menu bar. It needs macOS 14 or later, Apple's command l
 - **Plane tickets:** open tickets assigned to you in every project, in-progress ones first. Move one to another state from its Move menu.
 - **Dev servers:** Node, Bun, Python, Ruby, Go and similar processes running from a folder in your home folder, databases, and running Docker containers. Containers stuck in a restart loop are shown in red.
 
+Click a row to open it. Point at it for its actions.
+
+**Ignore** (the crossed-out eye) hides a pull request, ticket or server for good. Undo is in the footer, and Settings, then Ignored, brings any of them back. Stop all leaves ignored servers alone.
+
 Approve and Stop all ask for a second click. Approve covers only the commit Perch loaded.
 
 To start Perch with your Mac, turn on Settings, then Open at login. It opens this copy of the app, so turn it off before you move or delete the folder.
@@ -25,12 +29,13 @@ Press Connect in the panel, then enter your workspace and a personal access toke
 
 ## Starting servers
 
-Press Save on a running server, or Add server. Perch then lists it when it is off and can start it. Commands run in your login shell. Right-click a saved server to edit it or open its log.
+Press Save on a running server, or Add server. Perch then lists it when it is off and can start it. Commands run in your login shell. Point at a saved server to edit it or open its log.
 
 ## Development
 
     ./scripts/test.sh                                          # run the tests
     dist/Perch.app/Contents/MacOS/Perch --status               # print live data
     dist/Perch.app/Contents/MacOS/Perch --snapshot out.png     # draw the panel with sample data (add --dark)
+    dist/Perch.app/Contents/MacOS/Perch --demo                 # run with sample data
 
 `Sources/PerchCore` reads and changes things. `Sources/Perch` is the interface.

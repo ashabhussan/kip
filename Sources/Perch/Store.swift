@@ -18,17 +18,29 @@ final class Store: ObservableObject {
     @Published var loadedServers = false
     @Published var busy: Set<String> = []
     @Published private(set) var saved: [SavedServer] = []
+    @Published private(set) var ignored = IgnoreList()
+    @Published private(set) var undoID: String?
+
+    var shownPRs: [PullRequest] { prs.filter { !ignored.contains($0.ignoreID) } }
+    var shownTickets: [Ticket] { tickets.filter { !ignored.contains($0.ignoreID) } }
+    var shownServers: [Server] { servers.filter { !ignored.contains($0.ignoreID) } }
 
     private var lastPRs = Date.distantPast
     private var fetchingPRs = false
     private let key = "savedServers"
+    private let ignoredKey = "ignored"
+    private let live: Bool
     private let workspaceKey = "planeWorkspace"
     private let keychain = Keychain(service: "local.perch.plane")
     private var planeUser: String?
     private var lastTickets = Date.distantPast
 
     init(live: Bool = true) {
+        self.live = live
         guard live else { return }
+        if let data = UserDefaults.standard.data(forKey: ignoredKey) {
+            ignored = (try? JSONDecoder().decode(IgnoreList.self, from: data)) ?? IgnoreList()
+        }
         if let data = UserDefaults.standard.data(forKey: key) {
             saved = (try? JSONDecoder().decode([SavedServer].self, from: data)) ?? []
         }
@@ -46,6 +58,7 @@ final class Store: ObservableObject {
 
     /// Runs for as long as the panel is open.
     func watch() async {
+        guard live else { return }
         if Date.now.timeIntervalSince(lastPRs) > 30 { Task { await refreshPRs() } }
         if Date.now.timeIntervalSince(lastTickets) > 30 { Task { await refreshTickets() } }
         while !Task.isCancelled {
@@ -55,7 +68,7 @@ final class Store: ObservableObject {
     }
 
     func refreshPRs() async {
-        guard !fetchingPRs else { return }
+        guard live, !fetchingPRs else { return }
         fetchingPRs = true
         defer { fetchingPRs = false }
         do { prs = try await GitHub.fetch(); prError = nil; lastPRs = .now }
@@ -89,7 +102,7 @@ final class Store: ObservableObject {
     }
 
     func refreshTickets() async {
-        guard let plane else { return }
+        guard live, let plane else { return }
         lastTickets = .now
         do {
             if planeUser == nil { planeUser = try await plane.myID() }
@@ -117,6 +130,7 @@ final class Store: ObservableObject {
     }
 
     func refreshServers() async {
+        guard live else { return }
         async let containers = Servers.containers()
         do {
             let processes = try await Servers.processes()
@@ -143,14 +157,33 @@ final class Store: ObservableObject {
     }
 
     func stopAll() async {
-        let on = servers.filter(\.isOn)
+        let on = shownServers.filter(\.isOn)  // Never stop something you cannot see.
         await withTaskGroup(of: Void.self) { g in for s in on { g.addTask { await self.toggle(s) } } }
     }
 
     private func work(_ id: String, done: String, _ body: () async throws -> Void) async {
         guard busy.insert(id).inserted else { return }
         defer { busy.remove(id) }
-        do { try await body(); message = done } catch { message = error.localizedDescription }
+        undoID = nil
+        do { if live { try await body() }; message = done } catch { message = error.localizedDescription }
+    }
+
+    func ignore(_ id: String, title: String) {
+        ignored.add(id, title: title)
+        undoID = id
+        message = "Ignored"
+        saveIgnored()
+    }
+
+    func unignore(_ id: String) {
+        ignored.remove(id)
+        undoID = nil
+        message = "Back on the list"
+        saveIgnored()
+    }
+
+    private func saveIgnored() {
+        if live { UserDefaults.standard.set(try? JSONEncoder().encode(ignored), forKey: ignoredKey) }
     }
 
     var opensAtLogin: Bool { SMAppService.mainApp.status == .enabled }

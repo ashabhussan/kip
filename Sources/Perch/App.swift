@@ -26,28 +26,25 @@ enum Main {
 }
 
 struct PerchApp: App {
-    @StateObject private var store = Store()
+    @StateObject private var store = CommandLine.arguments.contains("--demo") ? Store.sample() : Store()
     var body: some Scene {
         MenuBarExtra {
             Panel(store: store)
         } label: {
             Image(systemName: "bird.fill")
-            if !store.prs.isEmpty { Text("\(store.prs.count)") }
+            if !store.shownPRs.isEmpty { Text("\(store.shownPRs.count)") }
         }
         .menuBarExtraStyle(.window)
     }
 }
 
-/// Draws the panel with sample data into a PNG, to check the design without opening the app.
-@MainActor
-enum Snapshot {
-    static func write(to path: String, dark: Bool, query: String, confirming: String?, after: Double) {
-        let app = NSApplication.shared
-        app.setActivationPolicy(.prohibited)
+extension Store {
+    /// Made-up data for --demo and --snapshot. Its buttons change nothing outside the app.
+    static func sample() -> Store {
         let store = Store(live: false)
         let url = URL(string: "https://github.com")!
         store.prs = [
-            PullRequest(id: "1", number: 482, title: "Fix image upload on Safari", repo: "web", author: "sam", url: url, headSHA: "", checks: .passed, reason: .reviewRequested),
+            PullRequest(id: "1", number: 482, title: "Fix image upload on Safari when the photo is larger than ten megabytes", repo: "web", author: "sam", url: url, headSHA: "", checks: .passed, reason: .reviewRequested),
             PullRequest(id: "2", number: 479, title: "Add yearly billing toggle", repo: "web", author: "me", url: url, headSHA: "", checks: .failed, reason: .checksFailed),
         ]
         store.servers = [
@@ -66,6 +63,17 @@ enum Snapshot {
             store.loadedTickets = true
         }
         store.loadedPRs = true; store.loadedServers = true
+        return store
+    }
+}
+
+/// Draws the panel with sample data into a PNG, to check the design without opening the app.
+@MainActor
+enum Snapshot {
+    static func write(to path: String, dark: Bool, query: String, confirming: String?, after: Double) {
+        let app = NSApplication.shared
+        app.setActivationPolicy(.prohibited)
+        let store = Store.sample()
         let host = NSHostingView(rootView: Panel(store: store, scrolls: false, query: query, confirming: confirming, connecting: CommandLine.arguments.contains("--connect")))
         let window = NSWindow(contentRect: .zero, styleMask: .borderless, backing: .buffered, defer: false)
         window.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
