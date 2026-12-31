@@ -1,0 +1,30 @@
+# Pushing a tag such as v1.2.3 tests, builds and publishes that version.
+name: Release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: macos-26
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Read the release notes
+        run: |
+          VERSION="${GITHUB_REF_NAME#v}"
+          awk -v h="## $VERSION" '$0 == h {on = 1; next} /^## / {on = 0} on' CHANGELOG.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "::error::CHANGELOG.md has no section for $VERSION"; exit 1; }
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+      - run: ./scripts/test.sh
+      - run: ./scripts/package.sh "$VERSION"
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          case "$VERSION" in *-*) EXTRA=--prerelease ;; *) EXTRA= ;; esac
+          gh release create "$GITHUB_REF_NAME" "dist/Kip-$VERSION.dmg" "dist/Kip-$VERSION.dmg.sha256" \
+            --verify-tag --title "Kip $VERSION" --notes-file notes.md $EXTRA
