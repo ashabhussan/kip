@@ -9,7 +9,8 @@ extension View {
     }
 }
 
-/// One line of the panel. Clicking it opens the item. Its actions show while the pointer is on it.
+/// One line of the panel. Clicking it opens the item. Its actions show while the pointer or the keyboard is on it,
+/// and are in its context menu and VoiceOver actions too.
 struct Row<Actions: View, Fixed: View>: View {
     let icon: String
     let tint: Color
@@ -23,24 +24,15 @@ struct Row<Actions: View, Fixed: View>: View {
     @ViewBuilder let actions: Actions
     @ViewBuilder let fixed: Fixed
     @State private var hovering = false
+    @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 9) {
-            Button { open?() } label: {
-                HStack(spacing: 9) {
-                    Image(systemName: icon).foregroundStyle(tint).font(.system(size: 14)).frame(width: 18)
-                    VStack(alignment: .leading, spacing: 1) {
-                        Text(title).lineLimit(1)
-                        Text(detail).font(.subheadline).foregroundStyle(bad ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(.rect)
-            }
-            .buttonStyle(.plain)
+            if let open { Button(action: open) { text }.buttonStyle(.plain).focused($focused) }
+            else { text.focusable().focused($focused).accessibilityElement(children: .combine) }
             if busy { ProgressView().controlSize(.small) }
             else {
-                if hovering || pinned {
+                if hovering || focused || pinned {
                     HStack(spacing: 6) {
                         actions
                         Button("Ignore", systemImage: "eye.slash", action: ignore).labelStyle(.iconOnly).help("Ignore")
@@ -56,9 +48,25 @@ struct Row<Actions: View, Fixed: View>: View {
         .help(title)
         .contextMenu {
             if let open { Button("Open", action: open) }
+            if !busy { actions }
             Button("Ignore", action: ignore)
         }
-        .accessibilityAction(named: "Ignore", ignore)
+        .accessibilityActions {
+            if !busy { actions }
+            Button("Ignore", action: ignore)
+        }
+    }
+
+    private var text: some View {
+        HStack(spacing: 9) {
+            Image(systemName: icon).foregroundStyle(tint).font(.system(size: 14)).frame(width: 18)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).lineLimit(1)
+                Text(detail).font(.subheadline).foregroundStyle(bad ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary)).lineLimit(1)
+            }
+            Spacer(minLength: 0)
+        }
+        .contentShape(.rect)
     }
 }
 
@@ -67,6 +75,8 @@ struct Panel: View {
     var scrolls = true
     @State var query = ""
     @State var confirming: String?
+    @State private var armedAt = Date.distantPast
+    @State private var armedServers: Set<String> = []
     @State private var editing: SavedServer?
     @State var connecting = false
     @State var linking = false
@@ -75,6 +85,12 @@ struct Panel: View {
     private let shortList = 6
 
     private func match(_ text: String) -> Bool { query.isEmpty || text.localizedCaseInsensitiveContains(query) }
+
+    /// The first click arms a button and the second one runs it. A double-click only arms it.
+    private func confirm(_ id: String, _ run: () -> Void) {
+        if confirming != id { confirming = id; armedAt = .now }
+        else if Date.now.timeIntervalSince(armedAt) > 0.6 { confirming = nil; run() }
+    }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -137,20 +153,23 @@ struct Panel: View {
     @ViewBuilder private var prList: some View {
         let prs = store.shownPRs.filter { match($0.title + " " + $0.detail) }
         heading("Pull requests waiting on you") { EmptyView() }
-        if let e = store.prError { note("GitHub did not answer: \(e)", bad: true) }
-        else if prs.isEmpty { note(!store.loadedPRs ? "Checking GitHub" : query.isEmpty ? "Nothing is waiting on you." : "No matches.") }
+        if let e = store.prError { note(e, bad: true) }
+        if prs.isEmpty, store.prError == nil { note(!store.loadedPRs ? "Checking GitHub" : query.isEmpty ? "Nothing is waiting on you." : "No matches.") }
         ForEach(prs) { pr in
+            let changed = store.changedSinceOpened(pr)
+            let armed = "\(pr.id)\(pr.headSHA)"  // New commits change this, which disarms the button.
             let look: (String, Color) = pr.reason == .changesRequested ? ("exclamationmark.bubble.fill", .orange)
+                : pr.reason == .hasConflicts ? ("exclamationmark.triangle.fill", .orange)
                 : pr.checks == .failed ? ("xmark.circle.fill", .red)
                 : pr.checks == .passed ? ("checkmark.circle.fill", .green)
                 : pr.checks == .running ? ("clock.fill", .yellow) : ("circle.dashed", .secondary)
-            Row(icon: look.0, tint: look.1, title: pr.title, detail: pr.detail, bad: pr.isBad,
-                busy: store.busy.contains(pr.id), pinned: confirming == pr.id,
-                open: { store.open(pr.url, .github) },
+            Row(icon: look.0, tint: look.1, title: pr.title, detail: changed ? "New commits since you opened it, \(pr.repo) #\(pr.number)" : pr.detail, bad: pr.isBad || changed,
+                busy: store.busy.contains(pr.id), pinned: confirming == armed,
+                open: { store.openPR(pr) },
                 ignore: { store.ignore(pr.ignoreID, title: "\(pr.repo) #\(pr.number) \(pr.title)") }) {
-                if pr.reason == .reviewRequested && pr.checks != .failed {
-                    Button(confirming == pr.id ? "Confirm approval" : "Approve") {
-                        if confirming == pr.id { confirming = nil; Task { await store.approve(pr) } } else { confirming = pr.id }
+                if pr.reason == .reviewRequested && pr.checks != .failed && !changed {
+                    Button(confirming == armed ? "Approve \(pr.headSHA.prefix(7))?" : "Approve") {
+                        confirm(armed) { Task { await store.approve(pr) } }
                     }
                 }
             } fixed: { EmptyView() }
@@ -161,12 +180,16 @@ struct Panel: View {
         let found = store.shownTickets.filter { match($0.title + " " + $0.detail) }
         let short = !showAll && query.isEmpty && found.count > shortList
         heading("Your Plane tickets") {
-            if store.plane == nil { Button("Connect") { connecting = true } }
+            if store.planeKey == .waiting { EmptyView() }
+            else if store.planeKey == .unreadable { Button("Try again") { Task { await store.loadPlane() } } }
+            else if store.plane == nil { Button("Connect") { connecting = true } }
             else if found.count > shortList && query.isEmpty {
                 Button(showAll ? "Show fewer" : "Show all \(found.count)") { showAll.toggle() }
             }
         }
-        if store.plane == nil { note("Connect Plane to see the tickets assigned to you.") }
+        if store.planeKey == .waiting { note("Waiting for macOS to let Perch read your Plane token.") }
+        else if store.planeKey == .unreadable { note("Perch could not read your saved Plane token.", bad: true) }
+        else if store.plane == nil { note("Connect Plane to see the tickets assigned to you.") }
         else {
             if let e = store.ticketError {
                 note(e, bad: true)
@@ -192,14 +215,16 @@ struct Panel: View {
     @ViewBuilder private var serverList: some View {
         let servers = store.shownServers.filter { match($0.name + " " + $0.detail) }
         heading("Dev servers") {
-            if store.shownServers.contains(where: \.isOn) {
-                Button(confirming == "all" ? "Stop all, including Docker?" : "Stop all") {
-                    if confirming == "all" { confirming = nil; Task { await store.stopAll() } } else { confirming = "all" }
+            let on = servers.filter(\.isOn)  // Only what is on screen: not ignored, and matching the search.
+            if !on.isEmpty {
+                Button(confirming == "all" ? "Stop \(on.count), including Docker?" : query.isEmpty ? "Stop all" : "Stop these") {
+                    if confirming != "all" { armedServers = Set(on.map(\.id)) }
+                    confirm("all") { Task { await store.stop(on.filter { armedServers.contains($0.id) }) } }
                 }.foregroundStyle(confirming == "all" ? AnyShapeStyle(.red) : AnyShapeStyle(.secondary))
             }
         }
         if let e = store.serverError { note(e, bad: true) }
-        else if servers.isEmpty { note(!store.loadedServers ? "Looking for servers" : query.isEmpty ? "Nothing is running." : "No matches.") }
+        if servers.isEmpty, store.serverError == nil { note(!store.loadedServers ? "Looking for servers" : query.isEmpty ? "Nothing is running." : "No matches.") }
         ForEach(servers) { s in
             Row(icon: s.crashing ? "exclamationmark.triangle.fill" : s.isContainer ? "shippingbox.fill" : "terminal.fill",
                 tint: s.crashing ? .red : s.isOn ? .green : .secondary, title: s.name, detail: s.detail, bad: s.crashing,
@@ -220,7 +245,7 @@ struct Panel: View {
     }
 
     private func site(_ s: Server) -> URL? {
-        guard case .process = s.kind, let port = s.ports.first else { return nil }
+        guard case .process = s.kind, let port = s.webPort else { return nil }
         return URL(string: "http://localhost:\(port)")
     }
 
@@ -230,7 +255,7 @@ struct Panel: View {
 
     private var footer: some View {
         HStack(spacing: 12) {
-            Text(store.message ?? "\(store.shownServers.filter { $0.isOn && !$0.crashing }.count) running").foregroundStyle(.secondary).lineLimit(2)
+            Text(store.message ?? "\(store.shownServers.filter { $0.isOn && !$0.crashing }.count) running").foregroundStyle(.secondary).lineLimit(3).help(store.message ?? "")
             if let id = store.undoID { Button("Undo") { store.unignore(id) }.buttonStyle(.plain).fontWeight(.medium) }
             Spacer()
             Button("Add server", systemImage: "plus") { editing = SavedServer(name: "", folder: "~/", command: "", port: 3000) }
@@ -261,7 +286,7 @@ struct PlaneForm: View {
     @State private var workspace = ""
     @State private var key = ""
     @State private var error: String?
-    @State private var checking = false
+    @State private var checking: Task<Void, Never>?
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
@@ -275,10 +300,10 @@ struct PlaneForm: View {
             SecureField("Paste the token", text: $key).textFieldStyle(.roundedBorder)
             if let error { Text(error).font(.system(size: 13)).foregroundStyle(.red).fixedSize(horizontal: false, vertical: true) }
             HStack {
-                if store.plane != nil { Button("Disconnect") { store.disconnectPlane(); close() }.panelButton() }
+                if store.plane != nil { Button("Disconnect") { checking?.cancel(); Task { await store.disconnectPlane() }; close() }.panelButton() }
                 Spacer()
-                if checking { ProgressView().controlSize(.small) }
-                Button("Cancel", action: close).panelButton()
+                if checking != nil { ProgressView().controlSize(.small) }
+                Button("Cancel") { checking?.cancel(); close() }.panelButton()
                 Button("Connect", action: connect).panelButton(main: true).disabled(!ready)
             }
         }
@@ -286,19 +311,21 @@ struct PlaneForm: View {
         .onAppear { workspace = store.plane?.workspace ?? "" }
     }
 
-    private var ready: Bool { !workspace.isEmpty && !key.isEmpty && !checking }
+    private var ready: Bool { !workspace.isEmpty && !key.isEmpty && checking == nil }
 
     private func label(_ text: String) -> some View {
         Text(text).font(.system(size: 12)).foregroundStyle(.secondary).padding(.bottom, -8)
     }
 
     private func connect() {
-        checking = true
         error = nil
-        Task {
-            do { try await store.connect(workspace: workspace, key: key); key = ""; close() }
-            catch { self.error = error.localizedDescription }
-            checking = false
+        checking = Task {
+            do {
+                try await store.connect(Plane(workspace: workspace, key: key), key: key)
+                key = ""
+                close()
+            } catch { if !Task.isCancelled { self.error = error.localizedDescription } }
+            checking = nil
         }
     }
 }

@@ -13,13 +13,13 @@ Look for the bird in the menu bar. It needs macOS 14 or later, Apple's command l
 
 - **Pull requests:** reviews requested from you, plus your own that have failing checks, requested changes, or approval to merge. Your own drop off after 30 quiet days. Drafts are hidden.
 - **Plane tickets:** open tickets assigned to you in every project, in-progress ones first. Move one to another state from its Move menu.
-- **Dev servers:** Node, Bun, Python, Ruby, Go and similar processes running from a folder in your home folder, databases, and running Docker containers. Containers stuck in a restart loop are shown in red.
+- **Dev servers:** Node, Bun, Python, Ruby and similar processes running from a folder in your home folder, databases, and running Docker containers. Containers stuck in a restart loop are shown in red. Programs Perch cannot recognise, such as compiled Go or Rust servers, and projects in hidden folders appear once you add them as a saved server.
 
 Click a row to open it. Point at it for its actions.
 
-**Ignore** (the crossed-out eye) hides a pull request, ticket or server for good. Undo is in the footer, and Settings, then Ignored, brings any of them back. Stop all leaves ignored servers alone.
+**Ignore** (the crossed-out eye) hides a pull request, ticket or server for good. Undo is in the footer, and Settings, then Ignored, brings any of them back. Stop all stops only the servers you can see: not ignored ones, and not ones your search hides.
 
-Approve and Stop all ask for a second click. Approve covers only the commit Perch loaded.
+Approve and Stop all ask for a second click. Approve covers only the commit named on the button. If the author pushes after you open a pull request from Perch, the row says so and you have to open it again first.
 
 To start Perch with your Mac, turn on Settings, then Open at login. It opens this copy of the app, so turn it off before you move or delete the folder.
 
@@ -33,7 +33,7 @@ Settings, then Links, sets which browser opens GitHub links and which opens Plan
 
 ## Starting servers
 
-Press Save on a running server, or Add server. Perch then lists it when it is off and can start it. Commands run in your login shell. Point at a saved server to edit it or open its log.
+Press Save on a running server, or Add server. Perch then lists it when it is off and can start it. A running program counts as that server only if both its port and its folder match. Commands run in your login shell. Point at a saved server to edit it or open its log.
 
 ## Development
 

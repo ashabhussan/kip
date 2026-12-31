@@ -8,6 +8,7 @@ let package = Package(
         .target(name: "PerchCore"),
         .executableTarget(name: "Perch", dependencies: ["PerchCore"]),
         .testTarget(name: "PerchCoreTests", dependencies: ["PerchCore"]),
+        .testTarget(name: "PerchTests", dependencies: ["Perch"]),
     ],
     swiftLanguageModes: [.v5]
 )

@@ -1,0 +1,108 @@
+import Foundation
+import Testing
+@testable import Perch
+@testable import PerchCore
+
+/// Answers Plane requests, and can hold one back to imitate a slow network.
+private actor FakePlane {
+    var state = "todo", held: [CheckedContinuation<Void, Never>] = [], holdNext = false, waiting = false
+
+    func hold() { holdNext = true }
+    func release() { held.forEach { $0.resume() }; held = [] }
+
+    func answer(_ r: URLRequest) async -> (Data, Int) {
+        let path = r.url!.path
+        if path.contains("users/me") { return (Data(#"{"id":"me"}"#.utf8), 200) }
+        if path.contains("/states") { return (Data(#"{"data":[],"next":null}"#.utf8), 200) }
+        if r.httpMethod == "PATCH" { state = "doing"; return (Data(#"{"id":"t"}"#.utf8), 200) }
+        let text = #"{"data":[{"id":"t","identifier":"A-1","name":"T","priority":"none","target_date":null,"project_id":"p","state":{"id":"\#(state)","name":"\#(state)","group":"started"}}],"next":null}"#
+        if holdNext { holdNext = false; waiting = true; await withCheckedContinuation { held.append($0) } }
+        return (Data(text.utf8), 200)
+    }
+}
+
+@MainActor private struct Kit {
+    let name = "perch.test.\(UUID().uuidString)"
+    let defaults: UserDefaults, keychain: Keychain
+    init() { defaults = UserDefaults(suiteName: name)!; keychain = Keychain(service: "local.\(name)") }
+    func store(live: Bool = true) -> Store { Store(live: live, polls: false, defaults: defaults, keychain: keychain) }
+    func cleanUp() { defaults.removePersistentDomain(forName: name); try? keychain.delete() }
+}
+
+private func pr(_ sha: String) -> PullRequest {
+    PullRequest(id: "p", number: 1, title: "T", repo: "r", author: "a", url: URL(string: "https://github.com")!, headSHA: sha, checks: .passed, reason: .reviewRequested)
+}
+
+@MainActor @Test func demoNeverTouchesRealSettings() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    try kit.keychain.write("real")
+    kit.defaults.set("acme", forKey: "planeWorkspace")
+    kit.defaults.set(Data("servers".utf8), forKey: "savedServers")
+    let demo = kit.store(live: false)
+    await demo.disconnectPlane()
+    demo.save(SavedServer(name: "x", folder: "/x", command: "x", port: 1))
+    demo.ignore("a", title: "a")
+    await #expect(throws: (any Error).self) { try await demo.connect(Plane(workspace: "x", key: "x"), key: "x") }
+    #expect(kit.keychain.read() == "real")
+    #expect(kit.defaults.string(forKey: "planeWorkspace") == "acme")
+    #expect(kit.defaults.data(forKey: "savedServers") == Data("servers".utf8))
+    #expect(kit.defaults.data(forKey: "ignored") == nil)
+}
+
+@MainActor @Test func aSlowOldAnswerDoesNotUndoAMove() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let fake = FakePlane(), store = kit.store()
+    store.plane = Plane(workspace: "acme", key: "k") { await fake.answer($0) }
+    await store.refreshTickets()
+    #expect(store.tickets.map(\.state.name) == ["todo"])
+
+    let ticket = try #require(store.tickets.first)
+    await fake.hold()
+    let slow = Task { await store.refreshTickets() }
+    while await !fake.waiting { try await Task.sleep(for: .milliseconds(5)) }
+    await store.move(ticket, to: TicketState(id: "doing", name: "doing", group: "started"))
+    await fake.release()
+    await slow.value
+    #expect(store.tickets.map(\.state.name) == ["doing"])
+}
+
+@MainActor @Test func cancellingConnectSavesNothing() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let fake = FakePlane(), store = kit.store()
+    await fake.hold()
+    let connecting = Task { try await store.connect(Plane(workspace: "acme", key: "k") { await fake.answer($0) }, key: "k") }
+    while await !fake.waiting { try await Task.sleep(for: .milliseconds(5)) }
+    connecting.cancel()
+    await fake.release()
+    await #expect(throws: CancellationError.self) { try await connecting.value }
+    #expect(store.plane == nil && kit.keychain.read() == nil)
+}
+
+@MainActor @Test func aMissingKeyIsExplained() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    kit.defaults.set("acme", forKey: "planeWorkspace")
+    let store = kit.store()
+    await store.loadPlane()
+    #expect(store.planeKey == .unreadable)
+}
+
+@MainActor @Test func approvedPullRequestsStayGoneUntilNewCommits() async throws {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var head = "one"
+    store.fetchPRs = { GitHub.Found(prs: [pr(head)]) }  // GitHub still lists it, as its search can lag.
+    store.sendApproval = { _ in }
+    await store.refreshPRs()
+    await store.approve(try #require(store.prs.first))
+    #expect(store.prs.isEmpty)
+    head = "two"
+    await store.refreshPRs()
+    #expect(store.prs.count == 1)
+}
+
+@MainActor @Test func stoppingOnlyTouchesTheGivenServers() async {
+    let demo = Store.sample()
+    let web = demo.servers[0]
+    await demo.stop([web])
+    #expect(demo.message == "Web app stopped" && demo.busy.isEmpty)
+}
