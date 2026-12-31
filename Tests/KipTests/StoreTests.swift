@@ -321,3 +321,18 @@ private final class Prompt: @unchecked Sendable {
     await store.checkIfOld()  // A failed check counts too.
     #expect(asked == 2 && store.prError != nil && store.prs.count == 1)
 }
+
+@MainActor @Test func syncAlwaysChecksButOnlyOnceAtATime() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var asked = 0
+    store.findProcesses = { _ in [] }
+    store.findContainers = { [] }
+    store.fetchPRs = { asked += 1; try await Task.sleep(for: .milliseconds(50)); return GitHub.Found(prs: []) }
+    await store.checkIfOld()
+    #expect(asked == 1)
+    let first = Task { await store.sync() }, second = Task { await store.sync() }
+    await first.value
+    await second.value
+    #expect(asked == 2 && !store.syncing && store.updated != nil && store.loadedServers)
+}

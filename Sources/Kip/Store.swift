@@ -18,6 +18,9 @@ final class Store: ObservableObject {
     /// Whether the saved Plane key is still being read, or could not be.
     @Published private(set) var planeKey = KeyState.idle
     @Published var loadedPRs = false
+    @Published private(set) var syncing = false
+    /// When GitHub last answered.
+    @Published private(set) var updated: Date?
     @Published var loadedServers = false
     @Published var busy: Set<String> = []
     @Published private(set) var saved: [SavedServer] = []
@@ -123,6 +126,24 @@ final class Store: ObservableObject {
         _ = await (prs, tickets)
     }
 
+    /// Checks everything now, however recent the last check was.
+    func sync() async {
+        guard live else { return say("This is the demo, so there is nothing to check") }
+        guard !syncing else { return }
+        syncing = true
+        async let prs: Void = refreshPRs()
+        async let tickets: Void = refreshTickets()
+        async let servers: Void = refreshServers()
+        _ = await (prs, tickets, servers)
+        syncing = false
+    }
+
+    var updatedText: String {
+        guard let updated else { return "Check now" }
+        let age = now().timeIntervalSince(updated)
+        return "Check now. Updated " + (age < 60 ? "just now" : updated.formatted(.relative(presentation: .numeric, unitsStyle: .wide)))
+    }
+
     /// Runs for as long as the panel is open.
     func watch() async {
         guard live else { return }
@@ -151,6 +172,7 @@ final class Store: ObservableObject {
             approved = approved.filter { now().timeIntervalSince($0.value.at) < 600 && (found.warning != nil || asked.contains($0.key)) }
             prs = found.prs.filter { approved[$0.id]?.sha != $0.headSHA || $0.reason != .reviewRequested }
             prError = found.warning
+            updated = now()
             // A draft leaves the list and can come back with new commits, so forget only after a month away.
             for pr in found.prs { opened[pr.id]?.seen = now() }
             opened = opened.filter { now().timeIntervalSince($0.value.seen) < 30 * 86_400 }

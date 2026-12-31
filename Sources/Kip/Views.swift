@@ -265,6 +265,11 @@ struct Panel: View {
             Text(store.message ?? "\(store.shownServers.filter { $0.isOn && !$0.crashing }.count) running").foregroundStyle(.secondary).lineLimit(3).help(store.message ?? "")
             if let id = store.undoID { Button("Undo") { store.unignore(id) }.buttonStyle(.plain).fontWeight(.medium) }
             Spacer()
+            Button { Task { await store.sync() } } label: {
+                Label("Sync", systemImage: "arrow.clockwise").opacity(store.syncing ? 0 : 1)
+                    .overlay { if store.syncing { ProgressView().controlSize(.small) } }
+            }
+            .labelStyle(.iconOnly).buttonStyle(.plain).disabled(store.syncing).keyboardShortcut("r").help(store.updatedText)
             Button("Add server", systemImage: "plus") { editing = SavedServer(name: "", folder: "~/", command: "", port: 3000) }
                 .labelStyle(.iconOnly).buttonStyle(.plain).help("Add server")
             Menu("Settings", systemImage: "gearshape") {
