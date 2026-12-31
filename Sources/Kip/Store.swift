@@ -29,8 +29,9 @@ final class Store: ObservableObject {
     var shownTickets: [Ticket] { tickets.filter { !ignored.contains($0.ignoreID) } }
     var shownServers: [Server] { servers.filter { !ignored.contains($0.ignoreID) } }
 
+    /// When Kip last asked, even if there was no answer.
     private var lastPRs = Date.distantPast
-    private var fetchingPRs = false
+    private var prCheck: Task<Void, Never>?
     private let key = "savedServers"
     private let ignoredKey = "ignored"
     private let linksKey = "links"
@@ -115,21 +116,34 @@ final class Store: ObservableObject {
         }
     }
 
+    /// Asks GitHub and Plane, unless Kip did so within the last minute.
+    func checkIfOld() async {
+        async let prs: Void = refreshPRs(ifOlderThan: 60)
+        async let tickets: Void = refreshTickets(ifOlderThan: 60)
+        _ = await (prs, tickets)
+    }
+
     /// Runs for as long as the panel is open.
     func watch() async {
         guard live else { return }
-        if Date.now.timeIntervalSince(lastPRs) > 30 { Task { await refreshPRs() } }
-        if Date.now.timeIntervalSince(lastTickets) > 30 { Task { await refreshTickets() } }
+        Task { await checkIfOld() }  // Its own task, so closing the panel does not cut it short.
         while !Task.isCancelled {
             await refreshServers()
             try? await Task.sleep(for: .seconds(5))
         }
     }
 
-    func refreshPRs() async {
-        guard live, !fetchingPRs else { return }
-        fetchingPRs = true
-        defer { fetchingPRs = false }
+    func refreshPRs(ifOlderThan age: TimeInterval = 0) async {
+        guard live, now().timeIntervalSince(lastPRs) >= age else { return }
+        if let prCheck { return await prCheck.value }  // Already asking, so wait for that answer.
+        let check = Task { await askGitHub() }
+        prCheck = check
+        await check.value
+        prCheck = nil
+    }
+
+    private func askGitHub() async {
+        lastPRs = now()
         do {
             let found = try await fetchPRs()
             let asked = Set(found.prs.filter { $0.reason == .reviewRequested }.map(\.id))
@@ -137,7 +151,6 @@ final class Store: ObservableObject {
             approved = approved.filter { now().timeIntervalSince($0.value.at) < 600 && (found.warning != nil || asked.contains($0.key)) }
             prs = found.prs.filter { approved[$0.id]?.sha != $0.headSHA || $0.reason != .reviewRequested }
             prError = found.warning
-            lastPRs = .now
             // A draft leaves the list and can come back with new commits, so forget only after a month away.
             for pr in found.prs { opened[pr.id]?.seen = now() }
             opened = opened.filter { now().timeIntervalSince($0.value.seen) < 30 * 86_400 }
@@ -192,7 +205,7 @@ final class Store: ObservableObject {
         }
         planeTurn += 1
         defaults.set(p.workspace, forKey: workspaceKey)
-        plane = p; planeUser = user; tickets = found; ticketError = nil; loadedTickets = true; lastTickets = .now
+        plane = p; planeUser = user; tickets = found; ticketError = nil; loadedTickets = true; lastTickets = now()
         planeKey = .idle; states = [:]; statesRead = [:]
         if let older = older?.keychain {
             do { try await onKeychain { _ in try older.delete() } } catch { say(Self.stillThere([older.service])) }
@@ -225,9 +238,9 @@ final class Store: ObservableObject {
         return try await job.value
     }
 
-    func refreshTickets() async {
-        guard live, let plane else { return }
-        lastTickets = .now
+    func refreshTickets(ifOlderThan age: TimeInterval = 0) async {
+        guard live, let plane, now().timeIntervalSince(lastTickets) >= age else { return }
+        lastTickets = now()
         planeTurn += 1
         let turn = planeTurn
         do {

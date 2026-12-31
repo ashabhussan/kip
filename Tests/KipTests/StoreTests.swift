@@ -303,3 +303,21 @@ private final class Prompt: @unchecked Sendable {
     #expect(old.keychain.read() == nil)
     #expect(kit.keychain.read() == (connect ? "new" : nil))
 }
+
+@MainActor @Test func openingAgainSoonDoesNotCheckAgain() async {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    var time = Date.now, asked = 0, works = true
+    store.now = { time }
+    store.fetchPRs = { asked += 1; if !works { throw ShellError("offline") }; return GitHub.Found(prs: [pr("one")]) }
+    await store.checkIfOld()
+    time += 10
+    await store.checkIfOld()
+    #expect(asked == 1)
+    time += 60
+    works = false
+    await store.checkIfOld()
+    time += 10
+    await store.checkIfOld()  // A failed check counts too.
+    #expect(asked == 2 && store.prError != nil && store.prs.count == 1)
+}
