@@ -22,11 +22,21 @@ private actor FakePlane {
 }
 
 @MainActor private struct Kit {
-    let name = "kip.test.\(UUID().uuidString)"
-    let defaults: UserDefaults, keychain: Keychain
-    init() { defaults = UserDefaults(suiteName: name)!; keychain = Keychain(service: "local.\(name)") }
+    /// A full path keeps the settings file out of ~/Library/Preferences, where macOS would write it again after the test.
+    let folder = FileManager.default.temporaryDirectory.appending(path: "kip-test-\(UUID().uuidString)")
+    let name: String, defaults: UserDefaults, keychain: Keychain
+    init() {
+        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        name = folder.appending(path: "settings").path
+        defaults = UserDefaults(suiteName: name)!
+        keychain = Keychain(service: "local.kip.test.\(UUID().uuidString)")
+    }
     func store(live: Bool = true) -> Store { Store(live: live, polls: false, defaults: defaults, keychain: keychain) }
-    func cleanUp() { defaults.removePersistentDomain(forName: name); try? keychain.delete() }
+    func cleanUp() {
+        defaults.removePersistentDomain(forName: name)
+        try? keychain.delete()
+        try? FileManager.default.removeItem(at: folder)
+    }
 }
 
 private func pr(_ sha: String, _ reason: PullRequest.Reason = .reviewRequested) -> PullRequest {
