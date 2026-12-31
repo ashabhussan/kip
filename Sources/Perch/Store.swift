@@ -217,8 +217,10 @@ final class Store: ObservableObject {
         loadedServers = true
     }
 
-    /// True when the author pushed after you opened the pull request from Perch.
-    func changedSinceOpened(_ pr: PullRequest) -> Bool { opened[pr.id].map { $0.sha != pr.headSHA } ?? false }
+    /// True when the author pushed after you opened a pull request you were asked to review.
+    func changedSinceOpened(_ pr: PullRequest) -> Bool {
+        pr.reason == .reviewRequested && opened[pr.id].map { $0.sha != pr.headSHA } ?? false
+    }
 
     func openPR(_ pr: PullRequest) {
         opened[pr.id] = Opened(sha: pr.headSHA, seen: now())

@@ -29,8 +29,8 @@ private actor FakePlane {
     func cleanUp() { defaults.removePersistentDomain(forName: name); try? keychain.delete() }
 }
 
-private func pr(_ sha: String) -> PullRequest {
-    PullRequest(id: "p", number: 1, title: "T", repo: "r", author: "a", url: URL(string: "https://github.com")!, headSHA: sha, checks: .passed, reason: .reviewRequested)
+private func pr(_ sha: String, _ reason: PullRequest.Reason = .reviewRequested) -> PullRequest {
+    PullRequest(id: "p", number: 1, title: "T", repo: "r", author: "a", url: URL(string: "https://github.com")!, headSHA: sha, checks: .passed, reason: reason)
 }
 
 @MainActor @Test func demoNeverTouchesRealSettings() async throws {
@@ -202,4 +202,13 @@ private func command(_ line: String) throws -> Process {
     time += 31 * 86_400
     await store.refreshPRs()
     #expect(!store.changedSinceOpened(pr("two")))
+}
+
+@MainActor @Test func yourOwnPushIsNotAWarning() {
+    let kit = Kit(); defer { kit.cleanUp() }
+    let store = kit.store()
+    store.openURL = { _, _ in nil }
+    store.openPR(pr("one", .checksFailed))
+    #expect(!store.changedSinceOpened(pr("two", .readyToMerge)))
+    #expect(store.changedSinceOpened(pr("two")))
 }
