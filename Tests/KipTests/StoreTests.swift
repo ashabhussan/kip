@@ -268,3 +268,28 @@ private final class Prompt: @unchecked Sendable {
     await store.disconnectPlane()
     #expect(open().plane == nil && kit.defaults.string(forKey: "planeWorkspace") == nil)
 }
+
+@MainActor @Test func aRefusedKeyIsNotReplacedByTheOlderOne() async throws {
+    let old = Kit(), kit = Kit()
+    defer { old.cleanUp(); kit.cleanUp() }
+    try old.keychain.write("old")
+    try kit.keychain.write("new")
+    kit.defaults.set("acme", forKey: "planeWorkspace")
+    let store = Store(polls: false, defaults: kit.defaults, keychain: kit.keychain, older: .init(domain: old.name, keychain: old.keychain))
+    let mine = kit.keychain.service
+    store.readKey = { if $0.service == mine { throw ShellError("refused") }; return try $0.find() }
+    await store.loadPlane()
+    #expect(store.planeKey == .unreadable && store.plane == nil)
+    #expect(kit.keychain.read() == "new")
+}
+
+@MainActor @Test(arguments: [true, false]) func noOlderKeyIsLeftBehind(connect: Bool) async throws {
+    let old = Kit(), kit = Kit()
+    defer { old.cleanUp(); kit.cleanUp() }
+    try old.keychain.write("old")
+    let fake = FakePlane()
+    let store = Store(polls: false, defaults: kit.defaults, keychain: kit.keychain, older: .init(domain: old.name, keychain: old.keychain))
+    if connect { try await store.connect(Plane(workspace: "acme", key: "new") { await fake.answer($0) }, key: "new") } else { await store.disconnectPlane() }
+    #expect(old.keychain.read() == nil)
+    #expect(kit.keychain.read() == (connect ? "new" : nil))
+}

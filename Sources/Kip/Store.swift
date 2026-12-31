@@ -49,6 +49,7 @@ final class Store: ObservableObject {
     private var disconnects = 0
     private var savingKey = false
     private var keychainWork: Task<Void, Never>?
+    var readKey: @Sendable (Keychain) throws -> String? = { try $0.find() }
     var writeKey: @Sendable (Keychain, String) throws -> Void = { try $0.write($1) }
     private var statesRead: [String: Date] = [:]
     private var messageTurn = 0
@@ -150,12 +151,13 @@ final class Store: ObservableObject {
     func loadPlane() async {
         guard live, plane == nil, planeKey != .waiting, let workspace = defaults.string(forKey: workspaceKey) else { return }
         planeKey = .waiting
-        let turn = planeTurn, older = older?.keychain
+        let turn = planeTurn, older = older?.keychain, read = readKey
         let secret = try? await onKeychain { k -> String? in
-            if let now = k.read() { return now }
-            guard let old = older?.read() else { return nil }
+            // Only a missing key means it was never moved. A refused one must not be replaced by the older one.
+            if let now = try read(k) { return now }
+            guard let older, let old = try read(older) else { return nil }
             try k.write(old)
-            try? older?.delete()
+            try? older.delete()
             return old
         }
         guard turn == planeTurn, plane == nil else { return }  // You connected or disconnected meanwhile.
@@ -192,7 +194,14 @@ final class Store: ObservableObject {
         defaults.set(p.workspace, forKey: workspaceKey)
         plane = p; planeUser = user; tickets = found; ticketError = nil; loadedTickets = true; lastTickets = .now
         planeKey = .idle; states = [:]; statesRead = [:]
+        if let older = older?.keychain {
+            do { try await onKeychain { _ in try older.delete() } } catch { say(Self.stillThere([older.service])) }
+        }
         await loadStates()
+    }
+
+    private static func stillThere(_ names: [String]) -> String {
+        "A Plane key is still in your keychain. Delete \u{201C}\(names.joined(separator: "\u{201D} and \u{201C}"))\u{201D} in Keychain Access."
     }
 
     func disconnectPlane() async {
@@ -201,8 +210,11 @@ final class Store: ObservableObject {
         disconnects += 1
         defaults.removeObject(forKey: workspaceKey)
         plane = nil; planeUser = nil; tickets = []; states = [:]; statesRead = [:]; ticketError = nil; loadedTickets = false; planeKey = .idle
-        do { try await onKeychain { try $0.delete() }; say("Plane disconnected") }
-        catch { say("The key is still in your keychain. Delete \u{201C}io.github.ashabhussan.kip.plane\u{201D} in Keychain Access.") }
+        let older = older?.keychain
+        let left = try? await onKeychain { k in
+            [k, older].compactMap { $0 }.filter { do { try $0.delete(); return false } catch { return true } }.map(\.service)
+        }
+        say(left == [] ? "Plane disconnected" : Self.stillThere(left ?? []))
     }
 
     /// Runs keychain work off the main thread, since macOS may show a prompt, and one at a time.
